@@ -2,6 +2,7 @@
 
 use super::buffer::*;
 use super::combinator::*;
+use super::graph::*;
 use super::math::*;
 use super::setting::*;
 use super::signal::*;
@@ -9,6 +10,9 @@ use super::*;
 use core::marker::PhantomData;
 use num_complex::Complex64;
 use numeric_array::typenum::*;
+extern crate alloc;
+use alloc::vec;
+use alloc::vec::Vec;
 
 /*
 Order of type arguments in nodes:
@@ -37,7 +41,7 @@ pub trait AudioNode: Clone + Sync + Send {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut node = saw_hz(440.0);
     /// let sample1 = node.get_mono();
     /// node.reset();
@@ -56,7 +60,7 @@ pub trait AudioNode: Clone + Sync + Send {
     ///
     /// ### Example (Changing The Sample Rate)
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut node = saw_hz(440.0);
     /// node.set_sample_rate(48_000.0);
     /// ```
@@ -69,13 +73,15 @@ pub trait AudioNode: Clone + Sync + Send {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(pass().tick(&Frame::from([2.0])), Frame::from([2.0]));
     /// ```
     fn tick(&mut self, input: &Frame<f32, Self::Inputs>) -> Frame<f32, Self::Outputs>;
 
     /// Process up to 64 (`MAX_BUFFER_SIZE`) samples.
     /// If `size` is zero then this is a no-op, which is permitted.
+    /// Note that the node may use the full output buffer even if `size` < 64.
+    /// It is best to consider `f32` values starting from index `size` to be undefined after this call.
     fn process(&mut self, size: usize, input: &BufferRef, output: &mut BufferMut) {
         // The default implementation is a fallback that calls into `tick`.
         debug_assert!(size <= MAX_BUFFER_SIZE);
@@ -143,7 +149,7 @@ pub trait AudioNode: Clone + Sync + Send {
     ///
     /// ### Example (Setting a Custom Hash)
     /// ```
-    /// use fundsp::hacker32::*;
+    /// use fundsp::prelude32::*;
     /// let mut node = square_hz(440.0);
     /// node.ping(false, AttoHash::new(1));
     /// ```
@@ -168,13 +174,28 @@ pub trait AudioNode: Clone + Sync + Send {
         SignalFrame::new(self.outputs())
     }
 
+    /// Get edge source to output `index`.
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        path.with_index(output)
+    }
+
+    /// Get edge targets from input `index`.
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        vec![path.with_index(input)]
+    }
+
+    /// Fill inner structure of the node with nodes and edges.
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        graph.push_node(Node::new(path, Self::ID, self.inputs(), self.outputs()));
+    }
+
     // End of interface. There is no need to override the following.
 
     /// Number of inputs.
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(sink().inputs(), 1);
     /// ```
     #[inline(always)]
@@ -186,7 +207,7 @@ pub trait AudioNode: Clone + Sync + Send {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(zero().outputs(), 1);
     /// ```
     #[inline(always)]
@@ -200,7 +221,7 @@ pub trait AudioNode: Clone + Sync + Send {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(dc(2.0).get_mono(), 2.0);
     /// assert_eq!(dc((3.0, 4.0)).get_mono(), 3.5);
     /// ```
@@ -223,7 +244,7 @@ pub trait AudioNode: Clone + Sync + Send {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(dc((5.0, 6.0)).get_stereo(), (5.0, 6.0));
     /// assert_eq!(dc(7.0).get_stereo(), (7.0, 7.0));
     /// ```
@@ -241,7 +262,7 @@ pub trait AudioNode: Clone + Sync + Send {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(add(1.0).filter_mono(1.0), 2.0);
     /// ```
     #[inline]
@@ -256,7 +277,7 @@ pub trait AudioNode: Clone + Sync + Send {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(add((2.0, 3.0)).filter_stereo(4.0, 5.0), (6.0, 8.0));
     /// ```
     #[inline]
@@ -272,7 +293,7 @@ pub trait AudioNode: Clone + Sync + Send {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(pass().response(0, 440.0), Some(Complex64::new(1.0, 0.0)));
     /// ```
     fn response(&mut self, output: usize, frequency: f64) -> Option<Complex64> {
@@ -294,7 +315,7 @@ pub trait AudioNode: Clone + Sync + Send {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let db = pass().response_db(0, 440.0).unwrap();
     /// assert!(db < 1.0e-7 && db > -1.0e-7);
     /// ```
@@ -310,7 +331,7 @@ pub trait AudioNode: Clone + Sync + Send {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(pass().latency(), Some(0.0));
     /// assert_eq!(tick().latency(), Some(0.0));
     /// assert_eq!(sink().latency(), None);
@@ -338,6 +359,12 @@ pub trait AudioNode: Clone + Sync + Send {
             }
         }
         result
+    }
+
+    /// Set deterministic pseudorandom phase seed.
+    /// Note that this seed is lost if this node is combined further with something.
+    fn set_seed(&mut self, seed: u64) {
+        self.ping(false, AttoHash::new(seed));
     }
 }
 
@@ -929,8 +956,8 @@ where
 
     fn set(&mut self, setting: Setting) {
         match setting.direction() {
-            Address::Left => self.x.set(setting.peel()),
-            Address::Right => self.y.set(setting.peel()),
+            Address::Index(0) => self.x.set(setting.peel()),
+            Address::Index(1) => self.y.set(setting.peel()),
             _ => (),
         }
     }
@@ -957,6 +984,45 @@ where
             signal_x.set(i, self.binop.route(signal_x.at(i), signal_y.at(i)));
         }
         signal_x
+    }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        path.with_index(output)
+    }
+
+    fn target_edges(&self, input: usize, mut path: Path) -> Vec<Path> {
+        if input < self.x.inputs() {
+            path.push(0);
+            self.x.target_edges(input, path)
+        } else {
+            path.push(1);
+            self.y.target_edges(input - self.x.inputs(), path)
+        }
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        graph.push_node(Node::new(
+            path.clone(),
+            Self::ID,
+            self.outputs(),
+            self.outputs(),
+        ));
+        let x_path = path.clone().with_suffix(0);
+        for i in 0..self.x.outputs() {
+            graph.push_edge(Edge::new(
+                self.x.source_edge(i, x_path.clone()),
+                path.clone().with_index(i),
+            ));
+        }
+        self.x.fill_graph(graph, x_path);
+        let y_path = path.clone().with_suffix(1);
+        for i in 0..self.y.outputs() {
+            graph.push_edge(Edge::new(
+                self.y.source_edge(i, y_path.clone()),
+                path.clone().with_index(i),
+            ));
+        }
+        self.y.fill_graph(graph, y_path);
     }
 }
 
@@ -1232,6 +1298,31 @@ where
         }
         signal_x
     }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        path.with_index(output)
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        self.x.target_edges(input, path.with_suffix(0))
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        graph.push_node(Node::new(
+            path.clone(),
+            Self::ID,
+            self.outputs(),
+            self.outputs(),
+        ));
+        let x_path = path.clone().with_suffix(0);
+        for i in 0..self.x.outputs() {
+            graph.push_edge(Edge::new(
+                self.x.source_edge(i, x_path.clone()),
+                path.clone().with_index(i),
+            ));
+        }
+        self.x.fill_graph(graph, x_path);
+    }
 }
 
 /// Map any number of channels.
@@ -1359,8 +1450,8 @@ where
 
     fn set(&mut self, setting: Setting) {
         match setting.direction() {
-            Address::Left => self.x.set(setting.peel()),
-            Address::Right => self.y.set(setting.peel()),
+            Address::Index(0) => self.x.set(setting.peel()),
+            Address::Index(1) => self.y.set(setting.peel()),
             _ => (),
         }
     }
@@ -1376,6 +1467,27 @@ where
 
     fn route(&mut self, input: &SignalFrame, frequency: f64) -> SignalFrame {
         self.y.route(&self.x.route(input, frequency), frequency)
+    }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        self.y.source_edge(output, path.with_suffix(1))
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        self.x.target_edges(input, path.with_suffix(0))
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        let x_path = path.clone().with_suffix(0);
+        let y_path = path.clone().with_suffix(1);
+        for i in 0..self.x.outputs() {
+            graph.push_edges(
+                self.x.source_edge(i, x_path.clone()),
+                self.y.target_edges(i, y_path.clone()),
+            );
+        }
+        self.x.fill_graph(graph, x_path);
+        self.y.fill_graph(graph, y_path);
     }
 }
 
@@ -1480,8 +1592,8 @@ where
 
     fn set(&mut self, setting: Setting) {
         match setting.direction() {
-            Address::Left => self.x.set(setting.peel()),
-            Address::Right => self.y.set(setting.peel()),
+            Address::Index(0) => self.x.set(setting.peel()),
+            Address::Index(1) => self.y.set(setting.peel()),
             _ => (),
         }
     }
@@ -1508,6 +1620,31 @@ where
     fn allocate(&mut self) {
         self.x.allocate();
         self.y.allocate();
+    }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        if output < X::Outputs::USIZE {
+            self.x.source_edge(output, path.with_suffix(0))
+        } else {
+            self.y
+                .source_edge(output - X::Outputs::USIZE, path.with_suffix(1))
+        }
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        if input < X::Inputs::USIZE {
+            self.x.target_edges(input, path.with_suffix(0))
+        } else {
+            self.y
+                .target_edges(input - X::Inputs::USIZE, path.with_suffix(1))
+        }
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        let x_path = path.clone().with_suffix(0);
+        self.x.fill_graph(graph, x_path);
+        let y_path = path.clone().with_suffix(1);
+        self.y.fill_graph(graph, y_path);
     }
 }
 
@@ -1603,8 +1740,8 @@ where
 
     fn set(&mut self, setting: Setting) {
         match setting.direction() {
-            Address::Left => self.x.set(setting.peel()),
-            Address::Right => self.y.set(setting.peel()),
+            Address::Index(0) => self.x.set(setting.peel()),
+            Address::Index(1) => self.y.set(setting.peel()),
             _ => (),
         }
     }
@@ -1627,6 +1764,30 @@ where
     fn allocate(&mut self) {
         self.x.allocate();
         self.y.allocate();
+    }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        if output < X::Outputs::USIZE {
+            self.x.source_edge(output, path.with_suffix(0))
+        } else {
+            self.y
+                .source_edge(output - X::Outputs::USIZE, path.with_suffix(1))
+        }
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        let x_path = path.clone().with_suffix(0);
+        let y_path = path.clone().with_suffix(1);
+        let mut edges = self.x.target_edges(input, x_path);
+        edges.append(&mut self.y.target_edges(input, y_path));
+        edges
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        let x_path = path.clone().with_suffix(0);
+        self.x.fill_graph(graph, x_path);
+        let y_path = path.clone().with_suffix(1);
+        self.y.fill_graph(graph, y_path);
     }
 }
 
@@ -1717,8 +1878,8 @@ where
 
     fn set(&mut self, setting: Setting) {
         match setting.direction() {
-            Address::Left => self.x.set(setting.peel()),
-            Address::Right => self.y.set(setting.peel()),
+            Address::Index(0) => self.x.set(setting.peel()),
+            Address::Index(1) => self.y.set(setting.peel()),
             _ => (),
         }
     }
@@ -1744,6 +1905,43 @@ where
     fn allocate(&mut self) {
         self.x.allocate();
         self.y.allocate();
+    }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        path.with_index(output)
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        let x_path = path.clone().with_suffix(0);
+        let y_path = path.clone().with_suffix(1);
+        let mut edges = self.x.target_edges(input, x_path);
+        edges.append(&mut self.y.target_edges(input, y_path));
+        edges
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        graph.push_node(Node::new(
+            path.clone(),
+            Self::ID,
+            self.outputs(),
+            self.outputs(),
+        ));
+        let x_path = path.clone().with_suffix(0);
+        for x_output in 0..self.x.outputs() {
+            graph.push_edge(Edge::new(
+                self.x.source_edge(x_output, x_path.clone()),
+                path.clone().with_index(x_output),
+            ));
+        }
+        self.x.fill_graph(graph, x_path);
+        let y_path = path.clone().with_suffix(1);
+        for y_output in 0..self.y.outputs() {
+            graph.push_edge(Edge::new(
+                self.y.source_edge(y_output, y_path.clone()),
+                path.clone().with_index(y_output),
+            ));
+        }
+        self.y.fill_graph(graph, y_path);
     }
 }
 
@@ -1832,6 +2030,33 @@ impl<X: AudioNode> AudioNode for Thru<X> {
 
     fn allocate(&mut self) {
         self.x.allocate();
+    }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        if output < self.x.outputs() {
+            let x_path = path.clone().with_suffix(0);
+            self.x.source_edge(output, x_path)
+        } else {
+            path.with_index(output)
+        }
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        let x_path = path.clone().with_suffix(0);
+        let mut edges = self.x.target_edges(input, x_path);
+        edges.push(path.with_index(input));
+        edges
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        graph.push_node(Node::new(
+            path.clone(),
+            Self::ID,
+            self.inputs(),
+            self.outputs(),
+        ));
+        let x_path = path.clone().with_suffix(0);
+        self.x.fill_graph(graph, x_path);
     }
 }
 
@@ -1945,6 +2170,38 @@ where
     fn allocate(&mut self) {
         for x in &mut self.x {
             x.allocate();
+        }
+    }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        path.with_index(output)
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        let mut edges = Vec::new();
+        for x_index in 0..N::USIZE {
+            let x_path = path.clone().with_suffix(x_index as u32);
+            edges.append(&mut self.x[x_index].target_edges(input, x_path));
+        }
+        edges
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        graph.push_node(Node::new(
+            path.clone(),
+            Self::ID,
+            self.outputs(),
+            self.outputs(),
+        ));
+        for x_index in 0..N::USIZE {
+            let x_path = path.clone().with_suffix(x_index as u32);
+            self.x[x_index].fill_graph(graph, x_path.clone());
+            for output in 0..self.x[x_index].outputs() {
+                graph.push_edge(Edge::new(
+                    self.x[x_index].source_edge(output, x_path.clone()),
+                    path.clone().with_index(output),
+                ));
+            }
         }
     }
 }
@@ -2082,6 +2339,24 @@ where
             x.allocate();
         }
     }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        let x_index = output / X::Outputs::USIZE;
+        let x_output = output % X::Outputs::USIZE;
+        self.x[x_index].source_edge(x_output, path.with_suffix(x_index as u32))
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        let x_index = input / X::Inputs::USIZE;
+        let x_input = input % X::Inputs::USIZE;
+        self.x[x_index].target_edges(x_input, path.with_suffix(x_index as u32))
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        for x_index in 0..N::USIZE {
+            self.x[x_index].fill_graph(graph, path.clone().with_suffix(x_index as u32));
+        }
+    }
 }
 
 /// Combine outputs of a bunch of similar nodes with a binary operation.
@@ -2136,7 +2411,7 @@ where
     <X::Inputs as Mul<N>>::Output: Size<f32>,
     B: FrameBinop<X::Outputs>,
 {
-    const ID: u64 = 32;
+    const ID: u64 = 31;
     type Inputs = Prod<X::Inputs, N>;
     type Outputs = X::Outputs;
 
@@ -2218,6 +2493,36 @@ where
     fn allocate(&mut self) {
         for x in &mut self.x {
             x.allocate();
+        }
+    }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        path.with_index(output)
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        let x_index = input / X::Inputs::USIZE;
+        let x_input = input % X::Inputs::USIZE;
+        self.x[x_index].target_edges(x_input, path.with_suffix(x_index as u32))
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        graph.push_node(Node::new(
+            path.clone(),
+            Self::ID,
+            self.outputs(),
+            self.outputs(),
+        ));
+        let mut x_path = path.clone().with_suffix(0);
+        for x_index in 0..N::USIZE {
+            x_path.set_suffix(x_index as u32);
+            self.x[x_index].fill_graph(graph, x_path.clone());
+            for output in 0..X::Outputs::USIZE {
+                graph.push_edge(Edge::new(
+                    self.x[x_index].source_edge(output, x_path.clone()),
+                    path.clone().with_index(output),
+                ));
+            }
         }
     }
 }
@@ -2339,6 +2644,28 @@ where
             x.allocate();
         }
     }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        let x_index = output / X::Outputs::USIZE;
+        let x_output = output % X::Outputs::USIZE;
+        self.x[x_index].source_edge(x_output, path.with_suffix(x_index as u32))
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        let mut edges = Vec::new();
+        for x_index in 0..N::USIZE {
+            let x_path = path.clone().with_suffix(x_index as u32);
+            edges.append(&mut self.x[x_index].target_edges(input, x_path));
+        }
+        edges
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        for x_index in 0..N::USIZE {
+            let x_path = path.clone().with_suffix(x_index as u32);
+            self.x[x_index].fill_graph(graph, x_path);
+        }
+    }
 }
 
 /// A pipeline of multiple nodes.
@@ -2449,6 +2776,30 @@ where
             output = self.x[i].route(&output, frequency);
         }
         output
+    }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        self.x[N::USIZE - 1].source_edge(output, path.with_suffix(N::U32 - 1))
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        self.x[0].target_edges(input, path.with_suffix(0))
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        for x_index in 0..N::USIZE {
+            let x_path = path.clone().with_suffix(x_index as u32);
+            self.x[x_index].fill_graph(graph, x_path.clone());
+            if x_index + 1 < N::USIZE {
+                let x_1_path = path.clone().with_suffix(x_index as u32 + 1);
+                for x_output in 0..X::Outputs::USIZE {
+                    graph.push_edges(
+                        self.x[x_index].source_edge(x_output, x_path.clone()),
+                        self.x[x_index + 1].target_edges(x_output, x_1_path.clone()),
+                    );
+                }
+            }
+        }
     }
 }
 

@@ -3,8 +3,8 @@
 
 use assert_no_alloc::*;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SizedSample};
-use fundsp::hacker::*;
+use cpal::{BufferSize, FromSample, SizedSample};
+use fundsp::prelude64::*;
 
 #[cfg(debug_assertions)] // required when disable_release is set (default)
 #[global_allocator]
@@ -16,9 +16,11 @@ fn main() {
     let device = host
         .default_output_device()
         .expect("Failed to find a default output device");
-    let config = device.default_output_config().unwrap();
+    let supported_config = device.default_output_config().unwrap();
+    let mut config = supported_config.config();
+    config.buffer_size = BufferSize::Fixed(256);
 
-    match config.sample_format() {
+    match supported_config.sample_format() {
         cpal::SampleFormat::F32 => run::<f32>(&device, &config.into()).unwrap(),
         cpal::SampleFormat::I16 => run::<i16>(&device, &config.into()).unwrap(),
         cpal::SampleFormat::U16 => run::<u16>(&device, &config.into()).unwrap(),
@@ -30,7 +32,7 @@ fn run<T>(device: &cpal::Device, config: &cpal::StreamConfig) -> Result<(), anyh
 where
     T: SizedSample + FromSample<f32>,
 {
-    let sample_rate = config.sample_rate.0 as f64;
+    let sample_rate = config.sample_rate as f64;
     let channels = config.channels as usize;
 
     //let c = mls();

@@ -181,7 +181,7 @@ where
 ///
 /// ### Example
 /// ```
-/// use fundsp::hacker::*;
+/// use fundsp::prelude64::*;
 /// assert!(lerp(0.0, 5.0, 0.0) == 0.0);
 /// assert!(lerp(0.0, 5.0, 0.5) == 2.5);
 /// assert!(lerp(0.0, 5.0, 1.0) == 5.0);
@@ -195,7 +195,7 @@ pub fn lerp<U: Lerp<T>, T>(a: U, b: U, t: T) -> U {
 ///
 /// ### Example
 /// ```
-/// use fundsp::hacker::*;
+/// use fundsp::prelude64::*;
 /// assert!(lerp11(0.0, 5.0, -1.0) == 0.0);
 /// assert!(lerp11(0.0, 5.0, 0.0) == 2.5);
 /// assert!(lerp11(0.0, 5.0, 1.0) == 5.0);
@@ -209,7 +209,7 @@ pub fn lerp11<U: Lerp<T>, T: Num>(a: U, b: U, t: T) -> U {
 ///
 /// ### Example
 /// ```
-/// use fundsp::hacker::*;
+/// use fundsp::prelude64::*;
 /// assert_eq!(delerp(2.0, 4.0, 2.0), 0.0);
 /// assert_eq!(delerp(2.0, 4.0, 3.0), 0.5);
 /// assert_eq!(delerp(2.0, 4.0, 4.0), 1.0);
@@ -223,7 +223,7 @@ pub fn delerp<T: Num>(a: T, b: T, x: T) -> T {
 ///
 /// ### Example
 /// ```
-/// use fundsp::hacker::*;
+/// use fundsp::prelude64::*;
 /// assert_eq!(delerp11(5.0, 9.0, 5.0), -1.0);
 /// assert_eq!(delerp11(5.0, 9.0, 7.0), 0.0);
 /// assert_eq!(delerp11(5.0, 9.0, 9.0), 1.0);
@@ -259,7 +259,8 @@ pub fn dexerp11<T: Real>(a: T, b: T, x: T) -> T {
     (x / a).log() / (b / a).log() * T::new(2) - T::new(1)
 }
 
-/// Return a dissonance amount between pure tones at `f0` and `f1` Hz.
+/// Return a dissonance amount between pure tones at `f0` and `f1` Hz
+/// following the Plomp-Levelt dissonance curve.
 /// Dissonance amounts range between 0 (no dissonance) and 1 (maximum dissonance).
 /// This function is often the basis for more sophisticated calculations
 /// that take overtones and octave equivalence into account.
@@ -273,7 +274,7 @@ pub fn dissonance<T: Real>(f0: T, f1: T) -> T {
 ///
 /// ### Example
 /// ```
-/// use fundsp::hacker::*;
+/// use fundsp::prelude64::*;
 /// assert!(dissonance_max(60.0) > 78.625 && dissonance_max(60.0) < 78.626);
 /// assert!(dissonance_max(440.0) > 465.959 && dissonance_max(440.0) < 465.960);
 /// ```
@@ -286,7 +287,7 @@ pub fn dissonance_max<T: Num>(f: T) -> T {
 ///
 /// ### Example
 /// ```
-/// use fundsp::hacker::*;
+/// use fundsp::prelude64::*;
 /// assert!(db_amp(3.0) > 1.4125 && db_amp(3.0) < 1.4126);
 /// ```
 #[inline]
@@ -306,7 +307,7 @@ pub fn amp_db<T: Real>(gain: T) -> T {
 ///
 /// ### Example
 /// ```
-/// use fundsp::hacker::*;
+/// use fundsp::prelude64::*;
 /// assert!(a_weight(1_000.0) > 0.9999 && a_weight(1_000.0) < 1.0001);
 /// ```
 #[inline]
@@ -328,7 +329,7 @@ pub fn a_weight<T: Real>(f: T) -> T {
 ///
 /// ### Example
 /// ```
-/// use fundsp::hacker::*;
+/// use fundsp::prelude64::*;
 /// assert!(m_weight(1_000.0) > 0.9999 && m_weight(1_000.0) < 1.0001);
 /// ```
 #[inline]
@@ -473,7 +474,7 @@ pub fn cos_hz<T: Real>(hz: T, t: T) -> T {
 ///
 /// ### Example
 /// ```
-/// use fundsp::hacker::*;
+/// use fundsp::prelude64::*;
 /// assert_eq!(sqr_hz(1.0, 0.0), 1.0);
 /// assert_eq!(sqr_hz(1.0, 0.25), 1.0);
 /// assert_eq!(sqr_hz(1.0, 0.5), -1.0);
@@ -496,7 +497,7 @@ pub fn sqr_hz<T: Real>(hz: T, t: T) -> T {
 ///
 /// ### Example
 /// ```
-/// use fundsp::hacker::*;
+/// use fundsp::prelude64::*;
 /// assert_eq!(tri_hz(1.0, 0.0), 0.0);
 /// assert_eq!(tri_hz(1.0, 0.25), 1.0);
 /// assert_eq!(tri_hz(1.0, 0.5), 0.0);
@@ -509,11 +510,50 @@ pub fn tri_hz<T: Num>(hz: T, t: T) -> T {
     abs(x - T::from_f32(0.5)) * T::new(4) - T::one()
 }
 
+/// Inaudible pure tone suppression function that
+/// suppresses aliasing in the low and high ends
+/// as well as suppressing infrasound tones and
+/// negative frequencies. The argument `frequency`
+/// is specified in Hz. The result is the desired
+/// amplification at that frequency as an amplitude.
+/// Suppression transitions are interpolated smoothly.
+///
+/// ### Example
+/// ```
+/// use fundsp::prelude64::*;
+/// assert_eq!(audible_amp::<f64, f64>(-200000.0), db_amp(-100.0));
+/// assert_eq!(audible_amp::<f64, f64>(-20000.0), db_amp(-100.0));
+/// assert_eq!(audible_amp::<f64, f64>(-2000.0), db_amp(-100.0));
+/// assert_eq!(audible_amp::<f64, f64>(-200.0), db_amp(-100.0));
+/// assert_eq!(audible_amp::<f64, f64>(-20.0), db_amp(-100.0));
+/// assert_eq!(audible_amp::<f64, f64>(0.0), db_amp(-100.0));
+/// assert_eq!(audible_amp::<f64, f64>(10.0), db_amp(-100.0));
+/// assert_eq!(audible_amp::<f64, f64>(15.0), db_amp(0.0));
+/// assert_eq!(audible_amp::<f64, f64>(20.0), db_amp(0.0));
+/// assert_eq!(audible_amp::<f64, f64>(200.0), db_amp(0.0));
+/// assert_eq!(audible_amp::<f64, f64>(2000.0), db_amp(0.0));
+/// assert_eq!(audible_amp::<f64, f64>(20000.0), db_amp(0.0));
+/// assert_eq!(audible_amp::<f64, f64>(22050.0), db_amp(-100.0));
+/// assert_eq!(audible_amp::<f64, f64>(200000.0), db_amp(-100.0));
+/// ```
+#[inline]
+pub fn audible_amp<U: Real, T: Real + Lerp<U>>(frequency: U) -> T {
+    xerp(
+        db_amp(T::zero()),
+        db_amp(T::new(-100)),
+        smooth5(clamp01(delerp(U::new(20_000), U::new(22_050), frequency))),
+    ) * xerp(
+        db_amp(T::zero()),
+        db_amp(T::new(-100)),
+        smooth5(clamp01(delerp(U::new(15), U::new(10), frequency))),
+    )
+}
+
 /// Converts from semitone interval to frequency ratio.
 ///
 /// ### Example
 /// ```
-/// use fundsp::hacker::*;
+/// use fundsp::prelude64::*;
 /// assert_eq!(semitone_ratio(0.0), 1.0);
 /// ```
 #[inline]
@@ -572,7 +612,7 @@ pub fn hash2(x: u64) -> u64 {
 ///
 /// ### Example (Major Chord)
 /// ```
-/// use fundsp::hacker::*;
+/// use fundsp::prelude64::*;
 /// triangle_hz(midi_hz(69.0)) & triangle_hz(midi_hz(73.0)) & triangle_hz(midi_hz(76.0));
 /// ```
 #[inline]
@@ -757,4 +797,18 @@ pub fn fractal_ease_noise<T: Float>(
         frequency *= T::new(2);
     }
     result / total_weight
+}
+
+/// Mirror input between the range 0...1
+#[inline]
+pub fn mirror<T: Num>(x: T) -> T {
+    let x = x / T::new(2) - T::from_f32(0.5);
+    let x = x - x.floor();
+    abs(x - T::from_f32(0.5)) * T::new(2)
+}
+
+/// Wrap input between the range 0...1
+#[inline]
+pub fn wrap<T: Num>(x: T) -> T {
+    x - x.floor()
 }

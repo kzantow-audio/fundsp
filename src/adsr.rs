@@ -15,8 +15,8 @@
 //! connected MIDI input device it finds, and play the corresponding pitches with the volume moderated by
 //! an `adsr_live()` envelope.
 
-use super::prelude::{clamp01, delerp, envelope2, lerp, shared, var, An, EnvelopeIn, Frame, U1};
 use super::Real;
+use super::prelude::{An, EnvelopeIn, Frame, U1, clamp01, delerp, envelope2, lerp, shared, var};
 
 pub fn adsr_live(
     attack: f32,
@@ -26,16 +26,21 @@ pub fn adsr_live(
 ) -> An<EnvelopeIn<f32, impl FnMut(f32, &Frame<f32, U1>) -> f32 + Clone, U1, f32>> {
     let neg1 = -1.0;
     let zero = 0.0;
+    let mut attacked = false;
     let a = shared(zero);
     let b = shared(neg1);
     let attack_start = var(&a);
     let release_start = var(&b);
     envelope2(move |time, control| {
         if release_start.value() >= zero && control > zero {
+            attacked = true;
             attack_start.set_value(time);
             release_start.set_value(neg1);
         } else if release_start.value() < zero && control <= zero {
             release_start.set_value(time);
+        }
+        if !attacked {
+            return 0.0;
         }
         let ads_value = ads(attack, decay, sustain, time - attack_start.value());
         if release_start.value() < zero {

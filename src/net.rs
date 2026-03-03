@@ -6,17 +6,15 @@ use super::buffer::*;
 use super::combinator::*;
 use super::math::*;
 use super::realnet::*;
+use super::sequencer::Fade;
 use super::setting::*;
 use super::shared::IdGenerator;
 use super::signal::*;
 use super::vertex::*;
 use super::*;
-use hashbrown::HashMap;
-use thingbuf::mpsc::{channel, Receiver, Sender};
-extern crate alloc;
-use super::sequencer::Fade;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use hashbrown::HashMap;
 
 // Iterator type returned from `Net::ids`.
 pub use hashbrown::hash_map::Keys;
@@ -103,14 +101,14 @@ pub enum Source {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Edge {
+pub(crate) struct NetEdge {
     pub source: Port,
     pub target: Port,
 }
 
 /// Create an edge from source to target.
-pub(crate) fn edge(source: Port, target: Port) -> Edge {
-    Edge { source, target }
+pub(crate) fn edge(source: Port, target: Port) -> NetEdge {
+    NetEdge { source, target }
 }
 
 /// Network unit. It can contain other units and maintain connections between them.
@@ -123,7 +121,7 @@ pub struct Net {
     /// Global output buffers.
     output: BufferVec,
     /// Sources of global outputs.
-    output_edge: Vec<Edge>,
+    output_edge: Vec<NetEdge>,
     /// Vertices of the graph.
     vertex: Vec<Vertex>,
     /// Ordering of vertex evaluation.
@@ -133,7 +131,7 @@ pub struct Net {
     /// Current sample rate.
     sample_rate: f32,
     /// Optional frontend.
-    front: Option<(Sender<NetMessage>, Receiver<NetReturn>)>,
+    front: Option<(Arc<Queue<NetMessage>>, Arc<Queue<NetReturn>>)>,
     /// Number of inputs in the backend. This is for checking consistency during commits.
     backend_inputs: usize,
     /// Number of outputs in the backend. This is for checking consistency during commits.
@@ -176,7 +174,7 @@ impl Net {
     ///
     /// ### Example (Sine Oscillator)
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut net = Net::new(1, 1);
     /// net.chain(Box::new(sine()));
     /// net.check();
@@ -221,7 +219,7 @@ impl Net {
     ///
     /// ### Example (Sine Oscillator)
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut net = Net::new(1, 1);
     /// let id = net.push(Box::new(sine()));
     /// net.pipe_input(id);
@@ -340,7 +338,7 @@ impl Net {
     ///
     /// ### Example (Sine Oscillator)
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut net = Net::new(1, 1);
     /// let id1 = net.push(Box::new(sine()));
     /// let id2 = net.push(Box::new(sine()));
@@ -361,7 +359,7 @@ impl Net {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut net = Net::new(1, 1);
     /// let id1 = net.chain(Box::new(add(1.0)));
     /// let id2 = net.chain(Box::new(add(2.0)));
@@ -452,7 +450,7 @@ impl Net {
     ///
     /// ### Example (Replace Saw Wave With Square Wave)
     /// ```
-    /// use fundsp::hacker32::*;
+    /// use fundsp::prelude32::*;
     /// let mut net = Net::new(0, 1);
     /// let id = net.push(Box::new(saw_hz(220.0)));
     /// net.pipe_output(id);
@@ -477,7 +475,7 @@ impl Net {
     ///
     /// ### Example (Replace Saw Wave With Square Wave Via 1 Second Crossfade)
     /// ```
-    /// use fundsp::hacker32::*;
+    /// use fundsp::prelude32::*;
     /// let mut net = Net::new(0, 1);
     /// let id = net.push(Box::new(saw_hz(220.0)));
     /// net.pipe_output(id);
@@ -516,7 +514,7 @@ impl Net {
     ///
     /// ### Example (Filtered Saw Oscillator)
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut net = Net::new(1, 1);
     /// let id1 = net.push(Box::new(saw()));
     /// let id2 = net.push(Box::new(lowpass_hz(1000.0, 1.0)));
@@ -542,7 +540,7 @@ impl Net {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut net = Net::new(1, 1);
     /// let id = net.chain(Box::new(pass()));
     /// assert!(net.filter_mono(1.0) == 1.0);
@@ -577,7 +575,7 @@ impl Net {
     ///
     /// ### Example (Saw Wave)
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut net = Net::new(1, 1);
     /// let id = net.push(Box::new(saw()));
     /// net.connect_input(0, id, 0);
@@ -614,7 +612,7 @@ impl Net {
     /// If there are no global inputs at all, then zeros are supplied.
     /// ### Example (Stereo Filter)
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut net = Net::new(2, 2);
     /// let id = net.push(Box::new(peak_hz(1000.0, 1.0) | peak_hz(1000.0, 1.0)));
     /// net.pipe_input(id);
@@ -678,7 +676,7 @@ impl Net {
     ///
     /// ### Example (Stereo Reverb)
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut net = Net::new(2, 2);
     /// let id = net.push(Box::new(multipass() & reverb_stereo(10.0, 1.0, 0.5)));
     /// net.pipe_input(id);
@@ -705,7 +703,7 @@ impl Net {
     ///
     /// ### Example (Stereo Pass-Through)
     /// ```
-    /// use fundsp::hacker32::*;
+    /// use fundsp::prelude32::*;
     /// let mut net = Net::new(2, 2);
     /// net.pass_through(0, 0);
     /// net.pass_through(1, 1);
@@ -725,7 +723,7 @@ impl Net {
     ///
     /// ### Example (Panned Sine Wave)
     /// ```
-    /// use fundsp::hacker32::*;
+    /// use fundsp::prelude32::*;
     /// let mut net = Net::new(0, 2);
     /// let id1 = net.push(Box::new(sine_hz(440.0)));
     /// let id2 = net.push(Box::new(pan(0.0)));
@@ -756,6 +754,7 @@ impl Net {
     }
 
     /// Number of nodes in the network.
+    #[inline]
     pub fn size(&self) -> usize {
         self.vertex.len()
     }
@@ -771,7 +770,7 @@ impl Net {
     ///
     /// ### Example (Lowpass And Highpass Filters In Series)
     /// ```
-    /// use fundsp::hacker32::*;
+    /// use fundsp::prelude32::*;
     /// let mut net = Net::new(1, 1);
     /// net.chain(Box::new(lowpass_hz(2000.0, 1.0)));
     /// net.chain(Box::new(highpass_hz(1000.0, 1.0)));
@@ -920,7 +919,7 @@ impl Net {
     ///
     /// ### Example (Conditional Processing)
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut net = Net::wrap(Box::new(square_hz(440.0)));
     /// let add_filter = true;
     /// if add_filter {
@@ -956,7 +955,7 @@ impl Net {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker32::*;
+    /// use fundsp::prelude32::*;
     /// let mut net = Net::scalar(2, 1.0);
     /// assert!(net.get_stereo() == (1.0, 1.0));
     /// ```
@@ -1082,7 +1081,7 @@ impl Net {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut net = Net::new(0, 1);
     /// net.chain(Box::new(dc(1.0)));
     /// let mut backend = net.backend();
@@ -1094,9 +1093,9 @@ impl Net {
     pub fn backend(&mut self) -> NetBackend {
         assert!(!self.has_backend());
         // Create huge channel buffers to make sure we don't run out of space easily.
-        let (sender_a, receiver_a) = channel(1024);
-        let (sender_b, receiver_b) = channel(1024);
-        self.front = Some((sender_a, receiver_b));
+        let queue_message = Arc::new(Queue::<NetMessage>::new_const());
+        let queue_return = Arc::new(Queue::<NetReturn>::new_const());
+        self.front = Some((queue_message.clone(), queue_return.clone()));
         self.backend_inputs = self.inputs();
         self.backend_outputs = self.outputs();
         if !self.is_ordered() {
@@ -1108,10 +1107,11 @@ impl Net {
         core::mem::swap(&mut net.vertex, &mut self.vertex);
         net.allocate();
         self.revision += 1;
-        NetBackend::new(sender_b, receiver_a, net)
+        NetBackend::new(queue_return.clone(), queue_message.clone(), net)
     }
 
     /// Returns whether this network has a backend.
+    #[inline]
     pub fn has_backend(&self) -> bool {
         self.front.is_some()
     }
@@ -1121,10 +1121,14 @@ impl Net {
     pub fn commit(&mut self) {
         assert!(self.has_backend());
         if self.inputs() != self.backend_inputs {
-            panic!("The number of inputs has changed since last commit. The number of inputs must stay the same.");
+            panic!(
+                "The number of inputs has changed since last commit. The number of inputs must stay the same."
+            );
         }
         if self.outputs() != self.backend_outputs {
-            panic!("The number of outputs has changed since last commit. The number of outputs must stay the same.");
+            panic!(
+                "The number of outputs has changed since last commit. The number of outputs must stay the same."
+            );
         }
         if !self.is_ordered() {
             self.determine_order();
@@ -1151,15 +1155,15 @@ impl Net {
         if let Some((sender, receiver)) = &mut self.front {
             // Deallocate all previous versions.
             loop {
-                match receiver.try_recv() {
-                    Ok(NetReturn::Null) => (),
-                    Ok(NetReturn::Net(net)) => drop(net),
-                    Ok(NetReturn::Unit(unit)) => drop(unit),
+                match receiver.dequeue() {
+                    Some(NetReturn::Null) => (),
+                    Some(NetReturn::Net(net)) => drop(net),
+                    Some(NetReturn::Unit(unit)) => drop(unit),
                     _ => break,
                 }
             }
             // Send the new version over.
-            if sender.try_send(NetMessage::Net(net)).is_ok() {}
+            if sender.enqueue(NetMessage::Net(net)).is_ok() {}
         }
         self.revision += 1;
     }
@@ -1184,7 +1188,7 @@ impl Net {
         &mut self,
         input: &[f32],
         output: &mut [f32],
-        sender: &Option<Sender<NetReturn>>,
+        sender: &Option<Arc<Queue<NetReturn>>>,
     ) {
         if !self.is_ordered() {
             self.determine_order();
@@ -1222,7 +1226,7 @@ impl Net {
         size: usize,
         input: &BufferRef,
         output: &mut BufferMut,
-        sender: &Option<Sender<NetReturn>>,
+        sender: &Option<Arc<Queue<NetReturn>>>,
     ) {
         if !self.is_ordered() {
             self.determine_order();
@@ -1282,7 +1286,8 @@ impl Net {
     }
 
     /// Apply all edits into this network.
-    pub(crate) fn apply_edits(&mut self, sender: &Option<Sender<NetReturn>>) {
+    #[inline]
+    pub(crate) fn apply_edits(&mut self, sender: &Option<Arc<Queue<NetReturn>>>) {
         for edit in self.edit_queue.iter_mut() {
             self.vertex[edit.index].enqueue(edit, sender);
         }
@@ -1290,10 +1295,11 @@ impl Net {
     }
 
     /// Apply all edits from another network into this network.
+    #[inline]
     pub(crate) fn apply_foreign_edits(
         &mut self,
         source: &mut Net,
-        sender: &Option<Sender<NetReturn>>,
+        sender: &Option<Arc<Queue<NetReturn>>>,
     ) {
         for edit in source.edit_queue.iter_mut() {
             if let Some(index) = self.node_index.get(&edit.id) {
@@ -1304,10 +1310,12 @@ impl Net {
 }
 
 impl AudioUnit for Net {
+    #[inline]
     fn inputs(&self) -> usize {
         self.input.channels()
     }
 
+    #[inline]
     fn outputs(&self) -> usize {
         self.output.channels()
     }
@@ -1346,17 +1354,20 @@ impl AudioUnit for Net {
         }
     }
 
+    #[inline]
     fn tick(&mut self, input: &[f32], output: &mut [f32]) {
         self.tick_2(input, output, &None);
     }
 
+    #[inline]
     fn process(&mut self, size: usize, input: &BufferRef, output: &mut BufferMut) {
         self.process_2(size, input, output, &None);
     }
 
+    #[inline]
     fn set(&mut self, setting: Setting) {
         if let Some((sender, _receiver)) = &mut self.front {
-            if sender.try_send(NetMessage::Setting(setting)).is_ok() {}
+            if sender.enqueue(NetMessage::Setting(setting)).is_ok() {}
         } else if let Address::Node(id) = setting.direction() {
             if let Some(index) = self.node_index.get(&id) {
                 self.vertex[*index].unit.set(setting.peel());
@@ -1364,6 +1375,7 @@ impl AudioUnit for Net {
         }
     }
 
+    #[inline]
     fn get_id(&self) -> u64 {
         ID
     }
@@ -1682,8 +1694,8 @@ impl Net {
         if net1.inputs() != net2.inputs() {
             panic!(
                 "Net::bus: mismatched inputs ({} versus {}).",
-                net1.outputs(),
-                net2.outputs()
+                net1.inputs(),
+                net2.inputs()
             );
         }
         if net1.outputs() != net2.outputs() {

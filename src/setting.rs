@@ -7,8 +7,6 @@ use super::math::*;
 use super::net::NodeId;
 use super::signal::*;
 use super::*;
-pub use thingbuf::mpsc::errors::TrySendError;
-use thingbuf::mpsc::{channel, Receiver, Sender};
 use tinyvec::ArrayVec;
 
 /// Parameters specify what to set and to what value.
@@ -29,9 +27,9 @@ pub enum Parameter {
     Coefficient(f32),
     /// Set biquad parameters `(a1, a2, b0, b1, b2)`.
     Biquad(f32, f32, f32, f32, f32),
-    /// Set delay.
+    /// Set delay time in seconds.
     Delay(f32),
-    /// Set response time.
+    /// Set response time in seconds.
     Time(f32),
     /// Set oscillator roughness in 0...1.
     Roughness(f32),
@@ -41,15 +39,12 @@ pub enum Parameter {
     Pan(f32),
     /// Set attack and release times in seconds.
     AttackRelease(f32, f32),
-    /// Oscillator initial phase in 0...1.
+    /// Set oscillator initial phase in 0...1.
     Phase(f32),
-    /// Generator seed.
+    /// Set generator seed.
     Seed(u64),
     /// Average sampling interval in seconds for envelopes.
     Interval(f32),
-    /// Subsampling period of non-audio inputs (frequency, Q and gain) in filters:
-    /// the non-audio inputs are read every this many samples.
-    Subsample(u32),
 }
 
 /// Address specifies location to apply setting in a graph.
@@ -58,11 +53,9 @@ pub enum Address {
     /// Default value.
     #[default]
     Null,
-    /// Take the left branch of a binary operation.
-    Left,
-    /// Take the right branch of a binary operation.
-    Right,
     /// Specify node index.
+    /// To pick the left branch of a binary operation, set the index to 0.
+    /// To pick the right branch of a binary operation, set the index to 1.
     Index(usize),
     /// Specify node ID in `Net`.
     Node(NodeId),
@@ -74,7 +67,7 @@ pub enum Address {
 #[derive(Clone, Default)]
 pub struct Setting {
     parameter: Parameter,
-    address: ArrayVec<[Address; 4]>,
+    address: ArrayVec<[Address; 6]>,
 }
 
 impl Setting {
@@ -176,14 +169,6 @@ impl Setting {
             address: ArrayVec::new(),
         }
     }
-    /// Create setting for subsampling `period` of non-audio inputs (frequency, Q and gain) for filters.
-    /// Non-audio inputs are read every `period` samples.
-    pub fn subsample(period: u32) -> Self {
-        Self {
-            parameter: Parameter::Subsample(period),
-            address: ArrayVec::new(),
-        }
-    }
     /// Add indexed address to setting.
     pub fn index(mut self, index: usize) -> Self {
         self.address.push(Address::Index(index));
@@ -196,12 +181,12 @@ impl Setting {
     }
     /// Add left choice address to setting.
     pub fn left(mut self) -> Self {
-        self.address.push(Address::Left);
+        self.address.push(Address::Index(0));
         self
     }
     /// Add right choice address to setting.
     pub fn right(mut self) -> Self {
-        self.address.push(Address::Right);
+        self.address.push(Address::Index(1));
         self
     }
     /// Access parameter.
@@ -227,31 +212,31 @@ impl Setting {
 
 #[derive(Clone)]
 pub struct SettingSender {
-    sender: Sender<Setting>,
+    sender: Arc<Queue<Setting>>,
 }
 
 impl SettingSender {
-    pub fn new(sender: Sender<Setting>) -> Self {
+    pub fn new(sender: Arc<Queue<Setting>>) -> Self {
         Self { sender }
     }
-    pub fn try_send(&self, setting: Setting) -> Result<(), TrySendError<Setting>> {
-        self.sender.try_send(setting)
+    pub fn send(&self, setting: Setting) -> bool {
+        self.sender.enqueue(setting).is_ok()
     }
 }
 
-/// Setting listener using MPSC from the thingbuf crate.
+/// Setting listener using MPMC from the lfqueue crate.
 pub struct SettingListener<X: AudioNode> {
     x: X,
-    rv: Receiver<Setting>,
+    queue: Arc<Queue<Setting>>,
 }
 
 impl<X: AudioNode> Clone for SettingListener<X> {
     fn clone(&self) -> Self {
         // Receiver cannot be cloned, so instantiate a dummy channel.
-        let (_sender, receiver) = channel(1);
+        let queue = Arc::new(Queue::new_const());
         Self {
             x: self.x.clone(),
-            rv: receiver,
+            queue,
         }
     }
 }
@@ -266,15 +251,18 @@ pub fn listen<X: AudioNode>(node: An<X>) -> (SettingSender, An<SettingListener<X
 
 impl<X: AudioNode> SettingListener<X> {
     pub fn new(x: X) -> (SettingSender, Self) {
-        let (sender, receiver) = channel(64);
-        let mut node = Self { rv: receiver, x };
+        let queue = Arc::new(Queue::new_const());
+        let mut node = Self {
+            queue: queue.clone(),
+            x,
+        };
         let hash = node.ping(true, AttoHash::new(Self::ID));
         node.ping(false, hash);
-        let sender = SettingSender::new(sender);
+        let sender = SettingSender::new(queue);
         (sender, node)
     }
     fn receive_settings(&mut self) {
-        while let Result::Ok(setting) = self.rv.try_recv() {
+        while let Some(setting) = self.queue.dequeue() {
             self.set(setting);
         }
     }

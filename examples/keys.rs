@@ -3,10 +3,10 @@
 #![allow(clippy::precedence)]
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SizedSample};
+use cpal::{BufferSize, FromSample, SizedSample};
 use eframe::egui;
 use egui::*;
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 use funutd::Rnd;
 
 #[derive(Debug, PartialEq)]
@@ -76,6 +76,8 @@ struct State {
     snoop0: Snoop,
     /// Right channel data for the oscilloscope.
     snoop1: Snoop,
+    /// octave offset
+    octave: f64,
 }
 
 static KEYS: [Key; 29] = [
@@ -116,9 +118,11 @@ fn main() {
     let device = host
         .default_output_device()
         .expect("failed to find a default output device");
-    let config = device.default_output_config().unwrap();
+    let supported_config = device.default_output_config().unwrap();
+    let mut config = supported_config.config();
+    config.buffer_size = BufferSize::Fixed(256);
 
-    match config.sample_format() {
+    match supported_config.sample_format() {
         cpal::SampleFormat::F32 => run::<f32>(&device, &config.into()).unwrap(),
         cpal::SampleFormat::I16 => run::<i16>(&device, &config.into()).unwrap(),
         cpal::SampleFormat::U16 => run::<u16>(&device, &config.into()).unwrap(),
@@ -142,10 +146,10 @@ fn run<T>(device: &cpal::Device, config: &cpal::StreamConfig) -> Result<(), anyh
 where
     T: SizedSample + FromSample<f64>,
 {
-    let sample_rate = config.sample_rate.0 as f64;
+    let sample_rate = config.sample_rate as f64;
     let channels = config.channels as usize;
 
-    let mut sequencer = Sequencer::new(false, 1);
+    let mut sequencer = Sequencer::new(0, 1, ReplayMode::None);
     let sequencer_backend = sequencer.backend();
 
     let (snoop0, snoop_backend0) = snoop(32768);
@@ -193,7 +197,7 @@ where
     )?;
     stream.play()?;
 
-    let viewport = ViewportBuilder::default().with_min_inner_size(vec2(360.0, 530.0));
+    let viewport = ViewportBuilder::default().with_min_inner_size(vec2(360.0, 590.0));
 
     let options = eframe::NativeOptions {
         viewport,
@@ -220,6 +224,7 @@ where
         flanger_enabled: false,
         snoop0,
         snoop1,
+        octave: 0.0,
     };
 
     eframe::run_native(
@@ -276,6 +281,18 @@ impl eframe::App for State {
                 ui.selectable_value(&mut self.waveform, Waveform::PolyPulse, "PolyPulse");
             });
             ui.separator();
+
+            ui.label("Octave Shift");
+            ui.add(egui::Slider::new(&mut self.octave, -5.0..=5.0).step_by(1.));
+            ui.separator();
+
+            if ctx.input(|c| c.key_pressed(Key::ArrowRight) || c.key_pressed(Key::ArrowUp)) {
+                self.octave += 1.;
+            }
+
+            if ctx.input(|c| c.key_pressed(Key::ArrowLeft) || c.key_pressed(Key::ArrowDown)) {
+                self.octave -= 1.;
+            }
 
             ui.label("Vibrato Amount");
             let mut vibrato = self.vibrato_amount * 100.0;
@@ -413,9 +430,9 @@ impl eframe::App for State {
                 self.snoop1.update();
 
                 let points = 512;
-                let color0 = Color32::from_rgb(180, 200, 220);
-                let color1 = Color32::from_rgb(200, 200, 200);
-                let thickness: f32 = 1.0;
+                let color0 = Color32::from_rgb(10, 202, 250);
+                let color1 = Color32::from_rgb(255, 172, 171);
+                let thickness: f32 = 2.5;
 
                 let desired_size = ui.available_width() * vec2(1.0, 0.25);
                 let (_id, rect) = ui.allocate_space(desired_size);
@@ -453,7 +470,7 @@ impl eframe::App for State {
                     }
                 }
                 if ctx.input(|c| c.key_down(KEYS[i])) && self.id[i].is_none() {
-                    let pitch_hz = midi_hz(40.0 + i as f64);
+                    let pitch_hz = midi_hz(40.0 + i as f64 + self.octave * 12.0);
                     let v = self.vibrato_amount * 0.006;
                     let pitch = lfo(move |t| {
                         pitch_hz
@@ -523,8 +540,8 @@ impl eframe::App for State {
                         )),
                     };
                     let mut note = Box::new(waveform >> filter >> dcblock());
-                    // Give the note its own random seed.
-                    note.ping(false, AttoHash::new(self.rnd.u64()));
+                    // Give the note its own deterministic pseudorandom phase seed.
+                    note.set_seed(self.rnd.u64());
                     // Insert new note. We set the end time to infinity initially,
                     // which means it plays indefinitely until the key is released.
                     self.id[i] = Some(self.sequencer.push_relative(
@@ -537,6 +554,7 @@ impl eframe::App for State {
                     ));
                 }
             }
+            self.sequencer.commit();
         });
     }
 }

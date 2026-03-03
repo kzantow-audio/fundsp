@@ -12,7 +12,7 @@
 )]
 
 use fundsp::audiounit::*;
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 use funutd::*;
 
 /// Check that the stereo generator given is rendered identically
@@ -189,6 +189,8 @@ fn test_basic() {
     check_wave(
         dc((20.0, 40.0)) >> reverse() >> pass() * pass() >> (dsf_saw_r(0.999) ^ square() * 0.1),
     );
+    let seq = Sequencer::new(2, 2, ReplayMode::None);
+    check_wave((noise() | noise()) >> Net::wrap(Box::new(seq)));
     check_wave(
         dc((880.0, 440.0)) >> pass() - pass() >> branchf::<U2, _, _>(|f| (f - 0.5) * triangle()),
     );
@@ -235,6 +237,9 @@ fn test_basic() {
     check_wave_big(Box::new(dc((110.0, 0.5)) >> pulse() * 0.2 >> delay(0.1)));
     check_wave_big(Box::new(envelope(|t| exp(-t * 10.0))));
 
+    let (_sender, ring) = Ring::<U2, 512>::new();
+    check_wave(ring);
+
     let feedback1 = noise()
         >> Net::wrap(Box::new(FeedbackUnit::new(
             0.01,
@@ -247,7 +252,7 @@ fn test_basic() {
         )));
     check_wave(feedback1 | feedback2);
 
-    let mut sequencer = Sequencer::new(true, 2);
+    let mut sequencer = Sequencer::new(0, 2, ReplayMode::All);
     sequencer.push(
         0.1,
         0.2,
@@ -319,6 +324,11 @@ fn test_basic() {
     let net = dcs >> reverb >> filters;
     net.check();
     check_wave(net);
+
+    check_wave(
+        noise() >> convolve(&Wave::from_samples(44100.0, &[1.0, 0.9, 0.8]), 0)
+            | pink() >> convolve(&Wave::from_samples(44100.0, &[0.5, 0.4, 0.3]), 0),
+    );
 
     // Wave filtering, tick vs. process rendering, node reseting.
     let input = Wave::render(44100.0, 1.0, &mut (noise() | noise()));
@@ -602,7 +612,10 @@ fn test_basic() {
     ));
 
     // No-ops with sinks.
-    assert_eq!(inouts(--sink() - 42.0 ^ sink() & ---sink() * 3.15), (1, 0));
+    assert_eq!(
+        inouts(-(-sink()) - 42.0 ^ sink() & -(-(-sink())) * 3.15),
+        (1, 0)
+    );
 
     // These were converted from docs using search: ^[|] .(.*)[`].*[|] +([\d-]).+(\d-) +[|](.*)[|].*$
     // Replace with: assert_eq!(inouts($1), ($2, $3)); //$4
@@ -642,7 +655,7 @@ fn test_basic() {
         (0, 1)
     ); // A major chord generator
     assert_eq!(inouts(!zero()), (0, 0)); //  A null unit. Stacking it with a graph modifies its sound subtly, as the hash is altered.
-    assert_eq!(inouts(!-!!!--!!!-!!--!zero()), (0, 0)); // Hot-rodded null unit with a custom hash. Uses more electricity.
+    assert_eq!(inouts(!-!!!-(-!!!-!!-(-!zero()))), (0, 0)); // Hot-rodded null unit with a custom hash. Uses more electricity.
 }
 
 #[test]
@@ -669,5 +682,80 @@ fn test_resynth() {
             input.at(0, i) - tolerance <= output.at(0, i)
                 && input.at(0, i) + tolerance >= output.at(0, i)
         );
+    }
+}
+
+fn within(x: f32, y: f32, tolerance: f32) -> bool {
+    if x + tolerance >= y && x - tolerance <= y {
+        true
+    } else {
+        println!("x {}, y {}, tolerance {}", x, y, tolerance);
+        false
+    }
+}
+
+#[test]
+fn test_convolver() {
+    let mut response = Wave::new(1, 44100.0);
+    let tolerance = 1.0e-4;
+    response.push(1.00);
+    response.push(0.75);
+    response.push(0.50);
+    response.push(0.25);
+    let mut convolver = convolve(&response, 0);
+    assert!(within(convolver.filter_mono(0.0), 0.00, tolerance));
+    assert!(within(convolver.filter_mono(1.0), 1.00, tolerance));
+    assert!(within(convolver.filter_mono(0.0), 0.75, tolerance));
+    assert!(within(convolver.filter_mono(0.0), 0.50, tolerance));
+    assert!(within(convolver.filter_mono(0.0), 0.25, tolerance));
+}
+
+#[test]
+fn test_sequencer_passthrough() {
+    let mut sequencer = Sequencer::new(1, 1, ReplayMode::None);
+    sequencer.push(0.0, 1.0, Fade::Smooth, 0.0, 0.0, Box::new(pass()));
+    sequencer.push(
+        1.0 / 44100.0,
+        1.0,
+        Fade::Smooth,
+        0.0,
+        0.0,
+        Box::new(mul(2.0)),
+    );
+    assert!(sequencer.filter_mono(1.0) == 1.0);
+    assert!(sequencer.filter_mono(2.0) == 6.0);
+    assert!(sequencer.filter_mono(0.5) == 1.5);
+}
+
+#[test]
+fn test_sequencer_loop() {
+    let mut sequencer = Sequencer::new(0, 1, ReplayMode::Loop(79.0 / 44100.0));
+    sequencer.push(
+        12.0 / 44100.0,
+        89.0 / 44100.0,
+        Fade::Smooth,
+        0.0,
+        0.0,
+        Box::new(dc(1.0)),
+    );
+    for _ in 0..12 {
+        let output = sequencer.get_mono();
+        assert_eq!(output, 0.0);
+    }
+    for _ in 0..77 {
+        let output = sequencer.get_mono();
+        assert_eq!(output, 1.0);
+    }
+    for _ in 0..2 {
+        let output = sequencer.get_mono();
+        assert_eq!(output, 0.0);
+    }
+    for _ in 0..77 {
+        let output = sequencer.get_mono();
+        assert_eq!(output, 1.0);
+    }
+    for _ in 0..2 {
+        let output = sequencer.get_mono();
+        assert_eq!(output, 0.0);
     }
 }

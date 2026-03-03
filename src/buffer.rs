@@ -27,7 +27,7 @@ impl<'a> BufferMut<'a> {
 
     /// Create new buffer that is a subset of this buffer.
     #[inline]
-    pub fn subset(&mut self, first_channel: usize, channels: usize) -> BufferMut {
+    pub fn subset(&mut self, first_channel: usize, channels: usize) -> BufferMut<'_> {
         debug_assert!(first_channel + channels <= self.channels());
         BufferMut::new(
             &mut self.0[(first_channel << SIMD_C)..((first_channel + channels) << SIMD_C)],
@@ -36,7 +36,7 @@ impl<'a> BufferMut<'a> {
 
     /// Convert this buffer into an immutable one.
     #[inline]
-    pub fn buffer_ref(&mut self) -> BufferRef {
+    pub fn buffer_ref(&mut self) -> BufferRef<'_> {
         BufferRef::new(self.0)
     }
 
@@ -89,7 +89,7 @@ impl<'a> BufferMut<'a> {
     #[inline]
     pub fn set_f32(&mut self, channel: usize, i: usize, value: f32) {
         debug_assert!(channel < self.channels());
-        (self.0)[(channel << SIMD_C) + (i >> SIMD_S)].as_array_mut()[i & SIMD_M] = value;
+        (self.0)[(channel << SIMD_C) + (i >> SIMD_S)].as_mut_array()[i & SIMD_M] = value;
         // Note. There is no difference in speed between the versions above and below.
         //self.channel_f32_mut(channel)[i] = value;
     }
@@ -112,13 +112,41 @@ impl<'a> BufferMut<'a> {
     #[inline]
     pub fn at_f32(&self, channel: usize, i: usize) -> f32 {
         debug_assert!(channel < self.channels());
-        (self.0)[(channel << SIMD_C) + (i >> SIMD_S)].as_array_ref()[i & SIMD_M]
+        (self.0)[(channel << SIMD_C) + (i >> SIMD_S)].as_array()[i & SIMD_M]
     }
 
     /// Add to value at index `i` (0 <= `i` <= 7) of `channel`.
     pub fn add(&mut self, channel: usize, i: usize, value: F32x) {
         debug_assert!(channel < self.channels());
         (self.0)[(channel << SIMD_C) + i] += value;
+    }
+
+    /// Fill the buffer with zeros.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.0.fill(F32x::ZERO);
+    }
+
+    /// Create a sub-span of this buffer.
+    pub fn span(&self, start: usize, length: usize, target: &mut BufferVec) {
+        for channel in 0..self.channels() {
+            for i in start..length {
+                target.set_f32(channel, i - start, self.at_f32(channel, start));
+            }
+        }
+    }
+
+    /// Length of the buffer is 8 SIMD samples.
+    #[inline]
+    pub fn length(&self) -> usize {
+        SIMD_LEN
+    }
+
+    /// Length of the buffer is 8 SIMD samples.
+    #[inline]
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        SIMD_LEN
     }
 }
 
@@ -143,7 +171,7 @@ impl<'a> BufferRef<'a> {
 
     /// Create new buffer that is a subset of this buffer.
     #[inline]
-    pub fn subset(&self, first_channel: usize, channels: usize) -> BufferRef {
+    pub fn subset(&self, first_channel: usize, channels: usize) -> BufferRef<'_> {
         debug_assert!(first_channel + channels <= self.channels());
         BufferRef::new(&self.0[(first_channel << SIMD_C)..((first_channel + channels) << SIMD_C)])
     }
@@ -181,7 +209,29 @@ impl<'a> BufferRef<'a> {
     #[inline]
     pub fn at_f32(&self, channel: usize, i: usize) -> f32 {
         debug_assert!(channel < self.channels());
-        (self.0)[(channel << SIMD_C) + (i >> SIMD_S)].as_array_ref()[i & SIMD_M]
+        (self.0)[(channel << SIMD_C) + (i >> SIMD_S)].as_array()[i & SIMD_M]
+    }
+
+    /// Create a sub-span of this buffer.
+    pub fn span(&self, start: usize, length: usize, target: &mut BufferVec) {
+        for channel in 0..self.channels() {
+            for i in start..length {
+                target.set_f32(channel, i - start, self.at_f32(channel, start));
+            }
+        }
+    }
+
+    /// Length of the buffer is 8 SIMD samples.
+    #[inline]
+    pub fn length(&self) -> usize {
+        SIMD_LEN
+    }
+
+    /// Length of the buffer is 8 SIMD samples.
+    #[inline]
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        SIMD_LEN
     }
 }
 
@@ -237,14 +287,14 @@ impl BufferVec {
     #[inline]
     pub fn at_f32(&self, channel: usize, i: usize) -> f32 {
         debug_assert!(channel < self.channels());
-        self.buffer[(channel << SIMD_C) + (i >> SIMD_S)].as_array_ref()[i & SIMD_M]
+        self.buffer[(channel << SIMD_C) + (i >> SIMD_S)].as_array()[i & SIMD_M]
     }
 
     /// Set `f32` value at index `i` (0 <= `i` <= 63) of `channel`.
     #[inline]
     pub fn set_f32(&mut self, channel: usize, i: usize, value: f32) {
         debug_assert!(channel < self.channels());
-        self.buffer[(channel << SIMD_C) + (i >> SIMD_S)].as_array_mut()[i & SIMD_M] = value;
+        self.buffer[(channel << SIMD_C) + (i >> SIMD_S)].as_mut_array()[i & SIMD_M] = value;
     }
 
     /// Get channel slice.
@@ -292,13 +342,13 @@ impl BufferVec {
 
     /// Get an immutably borrowed buffer.
     #[inline]
-    pub fn buffer_ref(&self) -> BufferRef {
+    pub fn buffer_ref(&self) -> BufferRef<'_> {
         BufferRef::new(&self.buffer)
     }
 
     /// Get a mutably borrowed buffer.
     #[inline]
-    pub fn buffer_mut(&mut self) -> BufferMut {
+    pub fn buffer_mut(&mut self) -> BufferMut<'_> {
         BufferMut::new(&mut self.buffer)
     }
 }
@@ -341,7 +391,7 @@ impl<N: ArrayLength> BufferArray<N> {
     #[inline]
     pub fn at_f32(&self, channel: usize, i: usize) -> f32 {
         debug_assert!(channel < self.channels());
-        self.array[channel][i >> SIMD_S].as_array_ref()[i & SIMD_M]
+        self.array[channel][i >> SIMD_S].as_array()[i & SIMD_M]
     }
 
     /// Set value at index `i` (0 <= `i` <= 7) of `channel`.
@@ -355,7 +405,7 @@ impl<N: ArrayLength> BufferArray<N> {
     #[inline]
     pub fn set_f32(&mut self, channel: usize, i: usize, value: f32) {
         debug_assert!(channel < self.channels());
-        self.array[channel][i >> SIMD_S].as_array_mut()[i & SIMD_M] = value;
+        self.array[channel][i >> SIMD_S].as_mut_array()[i & SIMD_M] = value;
     }
 
     /// Number of channels in this buffer.
@@ -423,7 +473,7 @@ impl<N: ArrayLength> BufferArray<N> {
 
     /// Get immutably borrowed buffer.
     #[inline]
-    pub fn buffer_ref(&self) -> BufferRef {
+    pub fn buffer_ref(&self) -> BufferRef<'_> {
         // Safety: we know Frames are contiguous and we know the length statically.
         let slice = unsafe {
             core::slice::from_raw_parts(self.array.as_ptr() as *const F32x, N::USIZE << SIMD_C)
@@ -433,7 +483,7 @@ impl<N: ArrayLength> BufferArray<N> {
 
     /// Get mutably borrowed buffer.
     #[inline]
-    pub fn buffer_mut(&mut self) -> BufferMut {
+    pub fn buffer_mut(&mut self) -> BufferMut<'_> {
         // Safety: we know Frames are contiguous and we know the length statically.
         let data = self.array.as_mut_ptr() as *mut F32x;
         let slice = unsafe { core::slice::from_raw_parts_mut(data, N::USIZE << SIMD_C) };

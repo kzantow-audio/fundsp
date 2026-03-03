@@ -1,5 +1,5 @@
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
-use fundsp::hacker32::*;
+use criterion::{Criterion, criterion_group, criterion_main};
+use fundsp::prelude32::*;
 
 fn sine_bench(_dummy: usize) -> Wave {
     Wave::render(
@@ -28,6 +28,15 @@ fn pass_bench(_dummy: usize) -> Wave {
         44100.0,
         1.0,
         &mut (dc((1.0, 2.0)) * 2.0 >> pass() + pass() >> pass()),
+    )
+}
+
+#[allow(clippy::precedence)]
+fn wrap_bench(_dummy: usize) -> Wave {
+    Wave::render(
+        44100.0,
+        1.0,
+        &mut Net::wrap(Box::new(dc((1.0, 2.0)) * 2.0 >> pass() + pass() >> pass())),
     )
 }
 
@@ -87,51 +96,40 @@ fn phaser_bench(_dummy: usize) -> Wave {
     )
 }
 
-fn lowpass_bench(_dummy: usize) -> Wave {
-    Wave::render(
-        44100.0,
-        1.0,
-        &mut ((noise()
-            | lfo(|t| {
-                (
-                    xerp11(1000.0, 10000.0, sin_hz(1.0, t)),
-                    xerp11(1.0, 2.0, sin_hz(2.0, t)),
-                )
-            }))
-            >> lowpass().subsample(1)),
-    )
-}
-
-fn lowpass16_bench(_dummy: usize) -> Wave {
-    Wave::render(
-        44100.0,
-        1.0,
-        &mut ((noise()
-            | lfo(|t| {
-                (
-                    xerp11(1000.0, 10000.0, sin_hz(1.0, t)),
-                    xerp11(1.0, 2.0, sin_hz(2.0, t)),
-                )
-            }))
-            >> lowpass().subsample(16)),
-    )
-}
-
 fn criterion_benchmark(c: &mut Criterion) {
-    c.bench_function("netpass", |b| b.iter(|| netpass_bench(black_box(0))));
-    c.bench_function("sine", |b| b.iter(|| sine_bench(black_box(0))));
-    c.bench_function("resynth", |b| b.iter(|| resynth_bench(black_box(0))));
-    c.bench_function("pass", |b| b.iter(|| pass_bench(black_box(0))));
-    c.bench_function("wavetable", |b| b.iter(|| wavetable_bench(black_box(0))));
-    c.bench_function("envelope", |b| b.iter(|| envelope_bench(black_box(0))));
-    c.bench_function("oversample", |b| b.iter(|| oversample_bench(black_box(0))));
-    c.bench_function("chorus", |b| b.iter(|| chorus_bench(black_box(0))));
-    c.bench_function("equalizer", |b| b.iter(|| equalizer_bench(black_box(0))));
-    c.bench_function("reverb", |b| b.iter(|| reverb_bench(black_box(0))));
-    c.bench_function("limiter", |b| b.iter(|| limiter_bench(black_box(0))));
-    c.bench_function("phaser", |b| b.iter(|| phaser_bench(black_box(0))));
-    c.bench_function("lowpass", |b| b.iter(|| lowpass_bench(black_box(0))));
-    c.bench_function("lowpass16", |b| b.iter(|| lowpass16_bench(black_box(0))));
+    c.bench_function("resynth", |b| {
+        b.iter(|| resynth_bench(core::hint::black_box(0)))
+    });
+    c.bench_function("sine", |b| b.iter(|| sine_bench(core::hint::black_box(0))));
+    c.bench_function("pass", |b| b.iter(|| pass_bench(core::hint::black_box(0))));
+    c.bench_function("netpass", |b| {
+        b.iter(|| netpass_bench(core::hint::black_box(0)))
+    });
+    c.bench_function("wrap", |b| b.iter(|| wrap_bench(core::hint::black_box(0))));
+    c.bench_function("wavetable", |b| {
+        b.iter(|| wavetable_bench(core::hint::black_box(0)))
+    });
+    c.bench_function("envelope", |b| {
+        b.iter(|| envelope_bench(core::hint::black_box(0)))
+    });
+    c.bench_function("oversample", |b| {
+        b.iter(|| oversample_bench(core::hint::black_box(0)))
+    });
+    c.bench_function("chorus", |b| {
+        b.iter(|| chorus_bench(core::hint::black_box(0)))
+    });
+    c.bench_function("equalizer", |b| {
+        b.iter(|| equalizer_bench(core::hint::black_box(0)))
+    });
+    c.bench_function("reverb", |b| {
+        b.iter(|| reverb_bench(core::hint::black_box(0)))
+    });
+    c.bench_function("limiter", |b| {
+        b.iter(|| limiter_bench(core::hint::black_box(0)))
+    });
+    c.bench_function("phaser", |b| {
+        b.iter(|| phaser_bench(core::hint::black_box(0)))
+    });
 }
 
 criterion_group!(benches, criterion_benchmark);

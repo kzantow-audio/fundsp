@@ -1,6 +1,27 @@
 ## Changes
 
-### Version 0.21 (Next Version)
+### Version 0.24 (Next Version)
+
+- `Sequencer` now supports looping. Some fixes were also made.
+- New `AudioNode` tree introspection system in the module `graph`.
+- In order to take effect, `Sequencer` changes must now be committed to the backend.
+
+### Version 0.23
+
+- `Sequencer` can now have inputs.
+- New opcode `convolve` for FFT based convolution using the `fft_convolver` crate.
+- Enhanced resampling with quality settings.
+
+### Version 0.22
+
+- New opcode `resample_fir` for FIR based sinc resampling using the `resampler` crate.
+- New `Wave` resampling method `resample_fir`.
+- The 64-bit hacker prelude is now `prelude64`.
+- The 32-bit prelude is now `prelude32`.
+- The `wavech` opcode is now `playwave`.
+- The `wavech_at` opcode is now `playwave_at`.
+
+### Version 0.21
 
 - New PolyBLEP oscillator opcodes `poly_saw`, `poly_saw_hz`,
   `poly_square`, `poly_square_hz`, `poly_pulse` and `poly_pulse_hz`.
@@ -13,6 +34,8 @@
 - New `Wave` methods `mix` and `mix_channel`.
 - New builder notation for setting envelope sampling interval, for example, `lfo(|t| exp(-t)).interval(0.01)`.
 - New `Wave` methods `append`, `amplify` and `retain`.
+- Added math functions `wrap` and `mirror`.
+- Added `Wave` methods `multifilter` and `multifilter_latency`.
 
 ### Version 0.20
 
@@ -159,7 +182,7 @@
 
 ### Version 0.10
 
-- New opcode `resample` for variable speed cubic resampling.
+- New opcode `Resample` for variable speed cubic resampling.
 - `Wave32/64` improvements. Symphonia integration for reading audio files.
 - Tagged constants were removed. They were not scaleable.
 - Callbacks were removed from `Sequencer32/64` and `Net32/64`. Will reimplement if requested.

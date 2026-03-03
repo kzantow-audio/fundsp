@@ -3,6 +3,7 @@
 use super::audionode::*;
 use super::audiounit::*;
 use super::buffer::*;
+use super::graph::*;
 use super::math::*;
 use super::signal::*;
 use super::*;
@@ -92,6 +93,7 @@ where
     U: FrameUnop<X::Outputs>,
 {
     pub fn new(x: X, feedback: U) -> Self {
+        super::denormal::prevent_denormals();
         let mut node = Feedback {
             x,
             value: Frame::default(),
@@ -126,14 +128,12 @@ where
 
     #[inline]
     fn tick(&mut self, input: &Frame<f32, Self::Inputs>) -> Frame<f32, Self::Outputs> {
-        super::denormal::prevent_denormals();
         let output = self.x.tick(&(input + self.value.clone()));
         self.value = self.feedback.frame(&output);
         output
     }
 
     fn process(&mut self, size: usize, input: &BufferRef, output: &mut BufferMut) {
-        super::denormal::prevent_denormals();
         for i in 0..size {
             let input_frame =
                 Frame::generate(|channel| input.at_f32(channel, i) + self.value[channel]);
@@ -155,6 +155,25 @@ where
 
     fn allocate(&mut self) {
         self.x.allocate();
+    }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        self.x.source_edge(output, path.with_suffix(0))
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        self.x.target_edges(input, path.with_suffix(0))
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        let x_path = path.with_suffix(0);
+        self.x.fill_graph(graph, x_path.clone());
+        for output in 0..X::Outputs::USIZE {
+            graph.push_edges(
+                self.x.source_edge(output, x_path.clone()),
+                self.x.target_edges(output, x_path.clone()),
+            );
+        }
     }
 }
 
@@ -198,6 +217,7 @@ where
     /// The feedforward path does not include `Y`.
     /// The contained nodes must have an equal number of inputs and outputs.
     pub fn new(x: X, y: Y, feedback: U) -> Self {
+        super::denormal::prevent_denormals();
         let mut node = Feedback2 {
             x,
             y,
@@ -238,14 +258,12 @@ where
 
     #[inline]
     fn tick(&mut self, input: &Frame<f32, Self::Inputs>) -> Frame<f32, Self::Outputs> {
-        super::denormal::prevent_denormals();
         let output = self.x.tick(&(input + self.value.clone()));
         self.value = self.feedback.frame(&self.y.tick(&output));
         output
     }
 
     fn process(&mut self, size: usize, input: &BufferRef, output: &mut BufferMut) {
-        super::denormal::prevent_denormals();
         for i in 0..size {
             let input_frame =
                 Frame::generate(|channel| input.at_f32(channel, i) + self.value[channel]);
@@ -267,6 +285,31 @@ where
 
     fn allocate(&mut self) {
         self.x.allocate();
+    }
+
+    fn source_edge(&self, output: usize, path: Path) -> Path {
+        self.x.source_edge(output, path.with_suffix(0))
+    }
+
+    fn target_edges(&self, input: usize, path: Path) -> Vec<Path> {
+        self.x.target_edges(input, path.with_suffix(0))
+    }
+
+    fn fill_graph(&self, graph: &mut Graph, path: Path) {
+        let x_path = path.clone().with_suffix(0);
+        self.x.fill_graph(graph, x_path.clone());
+        let y_path = path.with_suffix(1);
+        self.y.fill_graph(graph, y_path.clone());
+        for output in 0..X::Outputs::USIZE {
+            graph.push_edges(
+                self.x.source_edge(output, x_path.clone()),
+                self.y.target_edges(output, y_path.clone()),
+            );
+            graph.push_edges(
+                self.y.source_edge(output, y_path.clone()),
+                self.x.target_edges(output, x_path.clone()),
+            );
+        }
     }
 }
 
@@ -303,6 +346,7 @@ impl FeedbackUnit {
     /// The minimum delay is one sample, which may also be accomplished by setting `delay` to zero.
     /// The feedback unit mixes back delayed output of contained unit `x` to its input.
     pub fn new(delay: f64, x: Box<dyn AudioUnit>) -> Self {
+        super::denormal::prevent_denormals();
         let channels = x.inputs();
         assert_eq!(channels, x.outputs());
         let mut unit = Self {
@@ -354,7 +398,6 @@ impl AudioUnit for FeedbackUnit {
     }
 
     fn tick(&mut self, input: &[f32], output: &mut [f32]) {
-        super::denormal::prevent_denormals();
         let read_i = self.read_index(self.samples);
         for (channel, (tick, i)) in self.tick_buffer.iter_mut().zip(input.iter()).enumerate() {
             *tick = *i + self.feedback[channel][read_i];
@@ -367,7 +410,6 @@ impl AudioUnit for FeedbackUnit {
     }
 
     fn process(&mut self, size: usize, input: &BufferRef, output: &mut BufferMut) {
-        super::denormal::prevent_denormals();
         if size <= self.samples {
             // We have enough feedback samples to process the whole block at once.
             for channel in 0..self.channels {

@@ -40,6 +40,8 @@ pub trait AudioUnit: Send + Sync + DynClone {
 
     /// Process up to 64 (MAX_BUFFER_SIZE) samples.
     /// If `size` is zero then this is a no-op, which is permitted.
+    /// Note that the node may use the full output buffer even if `size` < 64.
+    /// It is best to consider `f32` values starting from index `size` to be undefined after this call.
     fn process(&mut self, size: usize, input: &BufferRef, output: &mut BufferMut);
 
     /// Set a parameter. What formats are recognized depends on the component.
@@ -100,7 +102,7 @@ pub trait AudioUnit: Send + Sync + DynClone {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(dc(2.0).get_mono(), 2.0);
     /// assert_eq!(dc((3.0, 4.0)).get_mono(), 3.5);
     /// ```
@@ -128,7 +130,7 @@ pub trait AudioUnit: Send + Sync + DynClone {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(dc((5.0, 6.0)).get_stereo(), (5.0, 6.0));
     /// assert_eq!(dc(7.0).get_stereo(), (7.0, 7.0));
     /// ```
@@ -155,7 +157,7 @@ pub trait AudioUnit: Send + Sync + DynClone {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(add(4.0).filter_mono(5.0), 9.0);
     /// ```
     #[inline]
@@ -171,7 +173,7 @@ pub trait AudioUnit: Send + Sync + DynClone {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(add((2.0, 3.0)).filter_stereo(4.0, 5.0), (6.0, 8.0));
     /// ```
     #[inline]
@@ -188,7 +190,7 @@ pub trait AudioUnit: Send + Sync + DynClone {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(pass().response(0, 440.0), Some(Complex64::new(1.0, 0.0)));
     /// ```
     fn response(&mut self, output: usize, frequency: f64) -> Option<Complex64> {
@@ -210,7 +212,7 @@ pub trait AudioUnit: Send + Sync + DynClone {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let db = pass().response_db(0, 440.0).unwrap();
     /// assert!(db < 1.0e-7 && db > -1.0e-7);
     /// ```
@@ -225,7 +227,7 @@ pub trait AudioUnit: Send + Sync + DynClone {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// assert_eq!(pass().latency(), Some(0.0));
     /// assert_eq!(tick().latency(), Some(0.0));
     /// assert_eq!(sink().latency(), None);
@@ -359,6 +361,12 @@ pub trait AudioUnit: Send + Sync + DynClone {
         writeln!(&mut string, "Footprint      : {} bytes", self.footprint()).unwrap();
 
         string
+    }
+
+    /// Set deterministic pseudorandom phase seed.
+    /// Note that this seed is lost if this node is combined further with something.
+    fn set_seed(&mut self, seed: u64) {
+        self.ping(false, AttoHash::new(seed));
     }
 }
 
@@ -675,7 +683,7 @@ impl AudioUnit for DummyUnit {
 
     fn process(&mut self, size: usize, _input: &BufferRef, output: &mut BufferMut) {
         for channel in 0..self.outputs {
-            output.channel_f32_mut(channel)[0..simd_items(size)].fill(0.0);
+            output.channel_mut(channel)[0..simd_items(size)].fill(F32x::ZERO);
         }
     }
 

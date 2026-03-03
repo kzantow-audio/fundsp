@@ -660,12 +660,12 @@ impl Float for f32x8 {
 
     #[inline(always)]
     fn set(&mut self, index: usize, value: f32) {
-        self.as_array_mut()[index] = value;
+        self.as_mut_array()[index] = value;
     }
 
     #[inline(always)]
     fn get(&self, index: usize) -> f32 {
-        self.as_array_ref()[index]
+        self.as_array()[index]
     }
 }
 
@@ -745,12 +745,12 @@ impl Float for f64x4 {
 
     #[inline(always)]
     fn set(&mut self, index: usize, value: f32) {
-        self.as_array_mut()[index] = value as f64;
+        self.as_mut_array()[index] = value as f64;
     }
 
     #[inline(always)]
     fn get(&self, index: usize) -> f32 {
-        self.as_array_ref()[index] as f32
+        self.as_array()[index] as f32
     }
 }
 
@@ -840,10 +840,9 @@ pub mod fft;
 pub mod filter;
 pub mod fir;
 pub mod follow;
-pub mod gen;
+pub mod generate;
 pub mod granular;
-pub mod hacker;
-pub mod hacker32;
+pub mod graph;
 pub mod math;
 pub mod moog;
 pub mod net;
@@ -852,6 +851,8 @@ pub mod oscillator;
 pub mod oversample;
 pub mod pan;
 pub mod prelude;
+pub mod prelude32;
+pub mod prelude64;
 pub mod realnet;
 pub mod realseq;
 pub mod resample;
@@ -881,11 +882,19 @@ pub use numeric_array::{
 };
 
 pub use funutd;
-pub use thingbuf;
+pub use lfqueue;
 pub use wide;
+
+extern crate alloc;
+pub use alloc::sync::Arc;
+pub type Queue<T> = lfqueue::ConstBoundedQueue<T, 256>;
+pub type QueueN<T, const N: usize> = lfqueue::ConstBoundedQueue<T, N>;
 
 #[cfg(feature = "std")]
 pub mod write;
 
 #[cfg(all(feature = "std", feature = "files"))]
 pub mod read;
+
+#[cfg(all(feature = "std", feature = "fft"))]
+pub mod convolve;

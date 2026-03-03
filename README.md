@@ -40,6 +40,12 @@ To discuss FunDSP and other topics, come hang out with us at the
 [bevy_fundsp](https://github.com/harudagondi/bevy_fundsp) integrates FunDSP into
 the [Bevy](https://bevyengine.org/) game engine.
 
+[bevy_procedural_audio](https://github.com/bsgbryan/bevy_procedural_audio) is a fork
+of `bevy_fundsp` that is more up to date.
+
+[bgawk](https://github.com/tomara-x/bgawk) is a sandbox for playing with physics
+and sound.
+
 [lapis](https://github.com/tomara-x/lapis) is an interpreter for FunDSP expressions.
 
 [midi_fundsp](https://github.com/gjf2a/midi_fundsp) enables the easy creation
@@ -54,12 +60,16 @@ Add `fundsp` to your `Cargo.toml` as a dependency.
 
 ```rust
 [dependencies]
-fundsp = "0.20.0"
+fundsp = "0.23.0"
 ```
 
 The `files` feature is enabled by default. It adds support for
 loading of audio files into `Wave` objects
 via the [Symphonia](https://crates.io/crates/symphonia) crate.
+
+The `fft` feature is also enabled by default.
+It adds support for efficient FFT convolutions via the
+[fft_convolver](https://github.com/neodsp/fft-convolver) crate.
 
 ### no_std Support
 
@@ -68,10 +78,11 @@ the feature `std`, which is enabled by default. The `alloc` crate
 is still needed for components that allocate memory.
 
 Audio file reading and writing is not available in `no_std`.
+The convolution engine is also missing in action, as it depends on `rustfft`.
 
 ```rust
 [dependencies]
-fundsp = { version = "0.20.0", default-features = false }
+fundsp = { version = "0.23.0", default-features = false }
 ```
 
 ## Graph Notation
@@ -156,7 +167,7 @@ In this case, the input and output arities must be provided as type-level consta
 `U0`, `U1`, ..., for example:
 
 ```rust
-use fundsp::hacker32::*;
+use fundsp::prelude32::*;
 // The number of inputs is zero and the number of outputs is one.
 let type_erased: An<Unit<U0, U1>> = unit::<U0, U1>(Box::new(white() >> lowpass_hz(5000.0, 1.0) >> highpass_hz(1000.0, 1.0)));
 ```
@@ -213,7 +224,7 @@ Using this buffer type it is possible to do block processing without allocating 
 The number of channels can be decided at runtime.
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 // Create a stereo buffer on the stack.
 let mut buffer = BufferArray::<U2>::new();
 // Declare stereo noise.
@@ -259,17 +270,17 @@ There are three name-level compatible versions of the prelude.
 
 The default environment (`fundsp::prelude`) offers a generic interface.
 
-The 64-bit hacker environment (`fundsp::hacker`) for audio hacking
+The 64-bit prelude environment (`fundsp::prelude64`) for audio hacking
 uses 64-bit internal state for components to maximize audio quality.
 
-The 32-bit hacker environment (`fundsp::hacker32`) uses 32-bit internal
+The 32-bit prelude environment (`fundsp::prelude32`) uses 32-bit internal
 state for components. It aims to offer maximum processing speed.
 
 An application interfacing `fundsp` can mix and match preludes as needed.
 The aims of the environments are:
 
 - Minimize the number of characters needed to type to express an idiom.
-- Keep the syntax clean so that a subset of the hacker environment
+- Keep the syntax clean so that a subset of the prelude environment
   can be parsed straightforwardly as a high-level DSL for quick prototyping.
   This has been done in the [lapis](https://github.com/tomara-x/lapis) project.
 
@@ -361,7 +372,7 @@ Components can be broadly classified into generators, filters and sinks.
 *Generators* have only outputs, while *filters* have both inputs and outputs.
 
 Sinks are components with no outputs. Direct arithmetic on a sink translates to a no-op.
-In the prelude, `sink()` returns a mono sink.
+In the preludes, `sink()` returns a mono sink.
 
 ### Graph Combinators
 
@@ -488,7 +499,7 @@ Arity of the net is specified as constructor arguments.
 For example, to build `dc(220.0) >> sine()` dynamically using `Net`:
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 // Instantiate network with 0 inputs and 1 output.
 let mut net = Net::new(0, 1);
 // Add nodes, obtaining their IDs.
@@ -511,11 +522,11 @@ Networks can also be combined inline with components from the preludes.
 The components are first converted to `Net`.
 
 When we need dynamic processing, we can start it with `Net::wrap`,
-which converts any unit into a network. Also, we can control when
+which converts any unit into a network. Moreover, we can control when
 to cross from the static realm into the dynamic by the placement of `Net::wrap`.
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 // Wrap saw wave in a network.
 let mut net = Net::wrap(Box::new(saw()));
 // Now we can add filters conditionally.
@@ -530,7 +541,7 @@ and a backend. The frontend handles changes to the network,
 while the real-time safe backend renders audio.
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 let mut net = Net::new(0, 1);
 let noise_id = net.chain(Box::new(pink()));
 // Create the backend.
@@ -558,16 +569,16 @@ All nodes get processed anyway.
 
 ### Sequencer
 
-The `Sequencer` component mixes together generator nodes dynamically.
+The `Sequencer` component mixes together nodes dynamically.
 It can start and stop rendering nodes with sample accuracy.
 
-The sequencer has no inputs and a user specified number of outputs.
+The sequencer has a user specified number of inputs and outputs.
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 // Create stereo sequencer.
-// The first argument should be set true if we want to replay events after `reset`.
-let mut sequencer = Sequencer::new(false, 2);
+// The third argument should be set to `ReplayMode::All` if we want to replay events after `reset`.
+let mut sequencer = Sequencer::new(0, 2, ReplayMode::None);
 ```
 
 Adding new events, their start and stop times as well as fade-in and fade-out envelopes
@@ -591,7 +602,11 @@ let mut backend = sequencer.backend();
 // Now we can insert the backend into, for example, a `Net`.
 // Later we can use the frontend to create events and make edits to them; the end time and fade-out time
 // can be changed. Here we start fading out the event immediately with an envelope duration of 0.1 seconds.
-sequencer.edit_relative(id2, 0.0, 0.1);
+sequencer.edit_relative(id2, 0.1, 0.1);
+// In order to take effect, changes must be committed.
+// Each commit may contain an unlimited number of changes
+// but the number of commits in flight is limited to 256.
+sequencer.commit();
 ```
 
 ## Input Modalities And Ranges
@@ -658,10 +673,11 @@ The PolyBLEP oscillator is a fast approximation with fair quality.
 ## Working With Waves
 
 FunDSP includes a multichannel wave abstraction called `Wave`.
+Each channel of the wave is stored in its own vector (`Vec<f32>`) and can be taken ownership of.
 For example, to render 10 seconds of pink noise:
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 let wave1 = Wave::render(44100.0, 10.0, &mut (pink()));
 ```
 
@@ -693,7 +709,11 @@ For example, to load `test.wav`:
 let wave3 = Wave::load("test.wav").expect("Could not load wave.");
 ```
 
-Individual channels of waves can be played back with the `wavech` and `wavech_at` opcodes.
+Individual channels of waves can be played back with the `playwave` and `playwave_at` opcodes.
+
+Waves can be resampled with the `resample_fir` method that employs the [`resampler`](https://github.com/hasenbanck/resampler)
+crate for FIR based sinc resampling. It accepts these source and target rates:
+16 kHz, 22.05 kHz, 32 kHz, 44.1 kHz, 48 kHz, 88.2 kHz, 96 kHz, 176.4 kHz, 192 kHz, and 384 kHz.
 
 ## Signal Flow Analysis
 
@@ -722,7 +742,7 @@ has zero gain at the [Nyquist](https://en.wikipedia.org/wiki/Nyquist_frequency) 
 while a 3-point averaging filter does not:
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 assert!((pass() & tick()).response(0, 22050.0).unwrap().norm() < 1.0e-9);
 assert!((pass() & tick() & tick() >> tick()).response(0, 22050.0).unwrap().norm() > 0.1);
 ```
@@ -730,7 +750,7 @@ assert!((pass() & tick() & tick() >> tick()).response(0, 22050.0).unwrap().norm(
 However, with appropriate scaling a 3-point FIR can vanish, too:
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 assert!((0.5 * pass() & tick() & 0.5 * tick() >> tick()).response(0, 22050.0).unwrap().norm() < 1.0e-9);
 ```
 
@@ -816,7 +836,7 @@ For example, to implement a highly selective
 bandpass filter:
 
 ```rust
-use fundsp::hacker32::*;
+use fundsp::prelude32::*;
 
 // The window length, which must be a power of two and at least four,
 // determines the frequency resolution. Latency is equal to the window length.
@@ -853,7 +873,7 @@ We may use shared atomic variables to communicate data from and to external cont
 A shared variable is declared with an initial value:
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 let amp = shared(1.0);
 ```
 
@@ -888,7 +908,7 @@ A node can respond to one or more types of settings, which are
 applied using the `set` method.
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 let mut node = afollow(0.1, 1.0);
 node.set(Setting::attack_release(0.2, 2.0));
 ```
@@ -905,20 +925,20 @@ Nodes inside structures can be accessed via addressing:
 
 | `Setting` Call | Address Meaning |
 | -------------- | --------------------------------- |
-| `left()`       | Pick left side of binary operation. |
-| `right()`      | Pick right side of binary operation. |
+| `left()`       | Pick left side of binary operation. This is identical to `index(0)`. |
+| `right()`      | Pick right side of binary operation. This is identical to `index(1)`. |
 | `index(i)`     | Pick index `i` inside structure such as `busi`. |
 | `node(id)`     | Pick node with `id` inside `Net`. |
 
 Addresses are specified after the parameter constructor.
-They can be nested up to four levels deep.
+They can be nested up to six levels deep.
 
 If a listener is attached to a binary operation, then the
 different sides can be picked with the `left` or `right` method.
 For example, constants are exposed as scalar settings:
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 let (sender, node) = listen(dc(0.5) >> resample(pink()));
 sender.try_send(Setting::value(0.6).left()).expect("Cannot send setting.");
 ```
@@ -929,7 +949,7 @@ is to use the forms that specify all parameters
 as constant, for example, `lowpass_hz`.
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 let (sender, node) = listen(lowpass_hz(1000.0, 1.0));
 ```
 
@@ -997,7 +1017,7 @@ Here we space the bands at 1 kHz increments starting from 1 kHz, set Q values to
 and set gains of all bands to 0 dB initially:
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 let mut equalizer = pipei::<U12, _, _>(|i| bell_hz(1000.0 + 1000.0 * i as f32, 1.0, db_amp(0.0)));
 ```
 
@@ -1059,7 +1079,7 @@ to examine frequency responses interactively:
 C:\rust>evcxr
 Welcome to evcxr. For help, type :help
 >> :dep fundsp
->> use fundsp::hacker::*;
+>> use fundsp::prelude64::*;
 >> print!("{}", bell_hz(1000.0, 1.0, db_amp(50.0)).display())
  60 dB ------------------------------------------------  60 dB
  
@@ -1094,7 +1114,7 @@ These free functions are available in the environment.
 
 ### Component Opcodes
 
-The type parameters in the table refer to the hacker preludes.
+The type parameters in the table refer to the `prelude32` and `prelude64` preludes.
 
 `I`, `M`, `N`, `O`, `U` are type-level integers. They are `U0`, `U1`, `U2`...
 
@@ -1136,6 +1156,7 @@ The type parameters in the table refer to the hacker preludes.
 | `clip()`               |    1    |    1    | Clip signal to -1...1. |
 | `clip_to(min, max)`    |    1    |    1    | Clip signal to min...max. |
 | `constant(x)`          |    -    |   `x`   | Constant signal `x`. Synonymous with `dc`. |
+| `convolve(&wave, channel)` | 1   |    1    | Convolve input with the given response. |
 | `dbell(shape)`         | 4 (audio, frequency, Q, gain) | 1 | Dirty biquad bell equalizer (2nd order) with feedback `shape`, for example, `Tanh(1.0)`. |
 | `dbell_hz(shape, f, q, gain)` | 1 |   1    | Dirty biquad bell equalizer (2nd order) with feedback `shape`, center `f` Hz, Q value `q` and amplitude gain `gain`. |
 | `dc(x)`                |    -    |   `x`   | Constant signal `x`. Synonymous with `constant`. |
@@ -1244,6 +1265,8 @@ The type parameters in the table refer to the hacker preludes.
 | `pipe(x, y)`           |   `x`   |   `y`   | Pipe `x` to `y`. Identical with `x >> y`. |
 | `pipef::<U, _, _>(f)`  |   `f`   |   `f`   | Chain `U` nodes from fractional generator `f`. |
 | `pipei::<U, _, _>(f)`  |   `f`   |   `f`   | Chain `U` nodes from indexed generator `f`. |
+| `playwave(&wave, channel, loop)` | - | 1 | Play back a channel of `Arc<Wave>`. Optional loop point is the index to jump to at the end of the wave. |
+| `playwave_at(&wave, channel, start, end, loop)` | - | 1 | Play back a channel of `Arc<Wave>` between indices `start` (inclusive) and `end` (exclusive), with optional `loop` index to jump to at the end. |
 | `pluck(f, gain, damping)` | 1 (excitation) | 1 | [Karplus-Strong](https://en.wikipedia.org/wiki/Karplus%E2%80%93Strong_string_synthesis) plucked string oscillator with frequency `f` Hz, `gain` per second (`gain` <= 1) and high frequency `damping` in 0...1. |
 | `poly_pulse()`         | 2 (frequency, pulse width) | 1 | Somewhat bandlimited pulse wave oscillator. |
 | `poly_pulse_hz(f, w)`  |    -    |    1    | Somewhat bandlimited pulse wave oscillator with frequency `f` Hz and pulse width `w` in 0...1. |
@@ -1256,6 +1279,7 @@ The type parameters in the table refer to the hacker preludes.
 | `ramp()`               | 1 (frequency) | 1 | Non-bandlimited ramp (sawtooth) wave in 0...1. |
 | `ramp_hz(f)`           |    0    |    1    | Non-bandlimited ramp (sawtooth) wave in 0...1 with frequency `f` Hz. |
 | `resample(node)`       | 1 (speed) | `node` | Resample generator `node` using cubic interpolation at speed obtained from the input, where 1 is the original speed. |
+| `resample_fir(r1, r2, quality, node)` | 0 | `node` | Resample generator `node` using FIR based sinc interpolation from sample rate `r1` to sample rate `r2` with `quality` (for example, Quality::High). |
 | `resonator()`          | 3 (audio, frequency, Q) | 1 | Constant-gain bandpass resonator (2nd order). |
 | `resonator_hz(f, q)`   |    1    |    1    | Constant-gain bandpass resonator (2nd order) with center frequency `f` Hz and Q `q`. |
 | `resynth::<I, O, _>(w, f)` | `I` |   `O`   | Frequency domain resynthesis with window length `w` and processing function `f`. |
@@ -1295,8 +1319,6 @@ The type parameters in the table refer to the hacker preludes.
 | `update(x, dt, f)`     |   `x`   |   `x`   | Update node `x` with update interval `dt` seconds and update function `f(t, dt, x)`. |
 | `var(&shared)`         |    -    |    1    | Output value of the shared variable. |
 | `var_fn(&shared, f)`   |    -    |   `f`   | Output value of the shared variable mapped through function `f`. |
-| `wavech(&wave, channel, loop)` | - | 1 | Play back a channel of `Arc<Wave>`. Optional loop point is the index to jump to at the end of the wave. |
-| `wavech_at(&wave, channel, start, end, loop)` | - | 1 | Play back a channel of `Arc<Wave>` between indices `start` (inclusive) and `end` (exclusive), with optional `loop` index to jump to at the end. |
 | `white()`              |    -    |    1    | [White noise](https://en.wikipedia.org/wiki/White_noise) source. Synonymous with `noise`. |
 | `zero()`               |    -    |    1    | Zero signal. |
 
@@ -1331,7 +1353,7 @@ The nodes are allocated inline, and each node is assigned its own pseudorandom p
 For example, to create 20 noise bands in 1 kHz...2 kHz:
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 let partials = busi::<U20, _, _>(|i| noise() >> resonator_hz(xerp(1_000.0, 2_000.0, rnd1(i) as f32), 20.0));
 ```
 
@@ -1343,7 +1365,7 @@ If there is only one node, then it receives the value 0.5.
 For example, to distribute 20 noise bands evenly in 1 kHz...2 kHz:
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 let partials = busf::<U20, _, _>(|f| noise() >> resonator_hz(xerp(1_000.0, 2_000.0, f), 20.0));
 ```
 
@@ -1388,6 +1410,7 @@ The same modes are used in the `meter` opcode.
 | `a_weight(f)`          | [A-weighted](https://en.wikipedia.org/wiki/A-weighting) amplitude response at `f` Hz (normalized to 1.0 at 1 kHz) |
 | `abs(x)`               | absolute value of `x` |
 | `amp_db(x)`            | convert amplitude (aka gain) `x` to decibels with amplitude 1.0 equal to 0 dB |
+| `audible_amp(f)`       | amplification function for an `f` Hz pure tone that suppresses inaudible, infrasound and negative frequencies | 
 | `bpm_hz(bpm)`          | convert `bpm` BPM (beats per minute) to Hz |
 | `ceil(x)`              | ceiling function |
 | `clamp(min, max, x)`   | clamp `x` between `min` and `max` |
@@ -1423,6 +1446,7 @@ The same modes are used in the `meter` opcode.
 | `log2(x)`              | binary logarithm |
 | `midi_hz(x)`           | convert [MIDI](https://en.wikipedia.org/wiki/MIDI) note number `x` to Hz (69.0 = *A4* = 440 Hz) |
 | `min(x, y)`            | minimum of `x` and `y` |
+| `mirror(x)`            | mirrors `x` to 0...1 as a triangle wave. |
 | `max(x, y)`            | maximum of `x` and `y` |
 | `m_weight(f)`          | [M-weighted](https://en.wikipedia.org/wiki/ITU-R_468_noise_weighting) amplitude response at `f` Hz (normalized to 1.0 at 1 kHz) |
 | `pow(x, y)`            | `x` raised to the power `y` |
@@ -1450,6 +1474,7 @@ The same modes are used in the `meter` opcode.
 | `tanh(x)`              | hyperbolic tangent |
 | `tri_hz(f, t)`         | triangle wave (non-bandlimited) that oscillates at `f` Hz at time `t` seconds |
 | `uparc(x)`             | convex quarter circle easing curve (inverse function of `downarc` in 0...1) |
+| `wrap(x)`              | wraps `x` to 0...1. |
 | `xerp(x0, x1, t)`      | exponential interpolation between `x0` and `x1` (`x0`, `x1` > 0) with `t` in 0...1 |
 | `xerp11(x0, x1, t)`    | exponential interpolation between `x0` and `x1` (`x0`, `x1` > 0) with `t` in -1...1 |
 
@@ -1460,36 +1485,105 @@ The same modes are used in the `meter` opcode.
 *Easing functions* are interpolation curves that remap the range 0...1.
 These math functions have the shape of an easing function.
 
-| Function               | Explanation                                    |
-| ---------------------- | ---------------------------------------------- |
-| `cubed(x)`             | cube of `x` |
-| `downarc(x)`           | concave quarter circle easing curve (inverse function of `uparc` in 0...1) |
-| `identity(x)`          | identity function (linear easing function) |
-| `smooth3(x)`           | smooth cubic easing polynomial |
-| `smooth5(x)`           | smooth 5th degree easing polynomial (commonly used in computer graphics) |
-| `smooth7(x)`           | smooth 7th degree easing polynomial |
-| `smooth9(x)`           | smooth 9th degree easing polynomial |
-| `squared(x)`           | square of `x` |
-| `sqrt(x)`              | square root of `x` |
-| `uparc(x)`             | convex quarter circle easing curve (inverse function of `downarc` in 0...1) |
+| Function               | Clamped Continuity | Explanation            |
+| ---------------------- | ------------------ | ---------------------- |
+| `cubed(x)`             | 1st order          | cube of `x` |
+| `downarc(x)`           | 1st order          | concave quarter circle easing curve (inverse function of `uparc` in 0...1) |
+| `identity(x)`          | 1st order          | identity function (linear easing function) |
+| `smooth3(x)`           | 2nd order          | smooth 3rd degree easing polynomial |
+| `smooth5(x)`           | 3rd order          | smooth 5th degree easing polynomial |
+| `smooth7(x)`           | 4th order          | smooth 7th degree easing polynomial |
+| `smooth9(x)`           | 5th order          | smooth 9th degree easing polynomial |
+| `squared(x)`           | 1st order          | square of `x` |
+| `sqrt(x)`              | 1st order          | square root of `x` |
+| `uparc(x)`             | 1st order          | convex quarter circle easing curve (inverse function of `downarc` in 0...1) |
+
+Clamped continuity is the resulting order of continuity
+when the argument to an easing function
+is clamped to 0...1 with, e.g., the `clamp01` function.
+
+---
+
+#### Easing Function Graphs
 
 ![](easing_functions.png "easing_functions")
 
 ---
 
-For example, if we wish to interpolate a transition, then interpolation, de-interpolation and
-re-interpolation combined with easing functions is handy. This example defines
-an inaudible tone suppression function for pure tones, falling smoothly from one at 20 kHz to zero at the default Nyquist
-frequency of 22.05 kHz.
+### Interpolation
+
+The `math` module contains several useful
+functions for interpolation. If we wish to interpolate something,
+for example a transition from one scalar state to the next, then
+interpolation, de-interpolation and re-interpolation
+combined with easing functions and judicious use of
+clamping is handy.
+
+This example examines the inaudible tone suppression function `inaudible_amp`
+for pure tones, the generic version of which can be found in the `math` module.
+In the high end, it falls smoothly from unity (0 dB) at 20 kHz
+to inaudibility (-100 dB) at the default Nyquist frequency of 22.05 kHz.
+In the low end, it falls smoothly from unity (0 dB) at 15 Hz to inaudibility
+(-100 dB) at 10 Hz. In between 15 Hz and 20 kHz it maintains unity amplitude.
+
+The argument of `inaudible_amp` is frequency in Hz,
+and the output is the desired amplification at the frequency as an amplitude.
+Its purpose is the suppression of aliasing in the high end and infrasound tones
+and aliasing in the low end. The low end includes negative frequencies also.
 
 ```rust
-use fundsp::hacker::*;
-fn pure_tone_amp(hz: f32) -> f32 { lerp(1.0, 0.0, smooth5(clamp01(delerp(20_000.0, 22_050.0, hz)))) }
+use fundsp::prelude64::*;
+fn inaudible_amp(frequency: f64) -> f64 {
+    xerp(db_amp(0.0), db_amp(-100.0), smooth5(clamp01(delerp(20_000.0, 22_050.0, frequency))))
+    * xerp(db_amp(0.0), db_amp(-100.0), smooth5(clamp01(delerp(15.0, 10.0, frequency))))
+}
 ```
 
-The above is an example of re-interpolation, which is de-interpolation followed with interpolation. First we recover, using `delerp` and clamping, an interpolation value in 0...1 (this is de-interpolation). Then we interpolate that value smoothly using `lerp` with the `smooth5` ease, in the desired final range of 1 to 0.
+The above example contains two instances of re-interpolation, which is 
+de-interpolation followed with interpolation. These instances are
+combined using the amplification operator (`*`).
 
-For exponential interpolation and de-interpolation, such as might be often used to deal with amplitudes or frequencies, use the `xerp` and `dexerp` functions.
+First we re-interpolate in the high end.
+we recover, using `delerp`, an interpolation value for the
+range 0...1. The frequency 20 kHz results in 0 and 22.05 kHz results 
+in 1, with anything in between linearly interpolated. As this value 
+may fall outside the 0...1 range, we clamp it there using `clamp01`. 
+This is de-interpolation.
+
+Then we interpolate the value smoothly using `xerp` with the 
+`smooth5` ease, in the desired final range of 0 dB to -100 dB.
+The `smooth5` ease is famous for its usage in the canonical
+implementation of the [Perlin noise function](https://en.wikipedia.org/wiki/Perlin_noise),
+developed by Ken Perlin.
+
+Finally, we repeat the re-interpolation steps in the low end
+and combine the result with high end re-interpolation
+using the amplification operator (`*`).
+
+Thanks to `smooth5` and `clamp01`, the final result is third order continuous in
+log-amplitude space with respect to the frequency argument.
+If we remove the call to `smooth5`, then the result uses linear interpolation
+in log-amplitude space and is thereby only first order continuous.
+
+For linear interpolation and de-interpolation, such as might be often used
+to deal with time durations, use the `lerp` and `delerp` functions.
+For exponential interpolation and de-interpolation, such as might be often used
+to deal with amplitudes or frequencies, use the `xerp` and `dexerp` functions.
+
+Exponential interpolation is harder to use than linear, as the first and second
+arguments to `xerp` must be positive. The result is also positive.
+
+Exponential de-interpolation is also more difficult to use than linear,
+as all arguments to `dexerp` must be positive.
+The resulting interpolation value may be positive or negative.
+
+Exported in the preludes are also interpolation and de-interpolation 
+functions that operate in interpolation value range -1...1 instead of 0...1.
+These are `lerp11`, `delerp11`, `xerp11` and `dexerp11`.
+Interpolation values are the third arguments
+to the functions `lerp`, `lerp11`, `xerp` and `xerp11`,
+and result from invoking the functions `delerp`, `delerp11`,
+`dexerp` and `dexerp11`.
 
 ---
 
@@ -1597,7 +1691,7 @@ The preludes employ the wrapper type `An<X: AudioNode>`
 containing operator overloads and other trait implementations.
 The wrapper also implements the `AudioUnit` trait.
 
-The type encoding is straightforward. As an example, in the hacker prelude
+The type encoding is straightforward. As an example, in the `prelude64` prelude
 
 ```rust
 noise() & constant(440.0) >> sine()
@@ -1625,7 +1719,7 @@ Declaring the full arity in the signature does enable use of the node
 in further combinations. For example:
 
 ```rust
-use fundsp::hacker::*;
+use fundsp::prelude64::*;
 fn split_quad() -> An<impl AudioNode<Inputs = U1, Outputs = U4>> {
     pass() ^ pass() ^ pass() ^ pass()
 }

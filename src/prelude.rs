@@ -2,7 +2,6 @@
 
 extern crate alloc;
 use alloc::boxed::Box;
-use alloc::sync::Arc;
 
 pub use super::audionode::*;
 pub use super::audiounit::*;
@@ -17,6 +16,7 @@ pub use super::filter::*;
 pub use super::fir::*;
 pub use super::follow::*;
 pub use super::granular::*;
+pub use super::graph::*;
 pub use super::math::*;
 pub use super::moog::*;
 pub use super::net::*;
@@ -42,6 +42,9 @@ pub use super::system::*;
 pub use super::wave::*;
 pub use super::wavetable::*;
 pub use super::*;
+
+#[cfg(all(feature = "std", feature = "fft"))]
+pub use super::convolve::*;
 
 // Import some typenum integers for reporting arities.
 pub type U0 = numeric_array::typenum::U0;
@@ -298,13 +301,13 @@ pub fn meter(meter: Meter) -> An<MeterNode> {
 }
 
 /// Mono sink. Input is discarded.
-/// -Input 0: signal
+/// - Input 0: signal
 pub fn sink() -> An<Sink<U1>> {
     An(Sink::new())
 }
 
 /// Multichannel sink. Inputs are discarded.
-/// -Input(s): signal
+/// - Input(s): signal
 pub fn multisink<N: Size<f32>>() -> An<Sink<N>> {
     An(Sink::new())
 }
@@ -1001,6 +1004,23 @@ where
     An(Oversampler::new(DEFAULT_SR, node.0))
 }
 
+/// Resample enclosed generator `node` using FIR based sinc interpolation.
+/// It supports these input and output sample rates:
+/// 16 kHz, 22.05 kHz, 32 kHz, 44.1 kHz, 48 kHz, 88.2 kHz, 96 kHz, 176.4 kHz, 192 kHz, 384 kHz.
+/// - Output(s): Resampled outputs of contained generator.
+pub fn resample_fir<X>(
+    source_rate: f64,
+    target_rate: f64,
+    quality: Quality,
+    node: An<X>,
+) -> An<ResampleFir<X>>
+where
+    X: AudioNode<Inputs = U0>,
+    X::Outputs: Size<f32> + Size<Frame<f32, X::Outputs>>,
+{
+    An(ResampleFir::new(source_rate, target_rate, quality, node.0))
+}
+
 /// Resample enclosed generator `node` using cubic interpolation
 /// at speed obtained from input 0, where 1 is the original speed.
 /// - Input 0: Sampling speed.
@@ -1011,13 +1031,13 @@ where
 /// use fundsp::prelude::*;
 /// lfo(|t: f64| xerp11(0.5, 2.0, spline_noise(1, t))) >> resample(pink::<f64>());
 /// ```
-pub fn resample<X>(node: An<X>) -> An<Resampler<X>>
+pub fn resample<X>(node: An<X>) -> An<Resample<X>>
 where
     X: AudioNode<Inputs = U0>,
     X::Outputs: Size<f32>,
     X::Outputs: Size<Frame<f32, U128>>,
 {
-    An(Resampler::new(DEFAULT_SR, node.0))
+    An(Resample::new(DEFAULT_SR, node.0))
 }
 
 /// Mix output of enclosed circuit `node` back to its input.
@@ -1890,7 +1910,7 @@ pub fn reverb4_stereo(room_size: f64, time: f64) -> An<impl AudioNode<Inputs = U
         // The delays sound like garbage below 15 meters.
         *delay *= (max(room_size as f32, 15.0)) / 10.0;
     }
-    reverb4_stereo_delays(&delays, time)
+    reverb4_stereo_delays(delays, time)
 }
 
 /// Create a stereo reverb unit, given delay times (in seconds) for the 32 delay lines
@@ -1900,10 +1920,9 @@ pub fn reverb4_stereo(room_size: f64, time: f64) -> An<impl AudioNode<Inputs = U
 /// - Output 0: reverberated left signal
 /// - Output 1: reverberated right signal
 pub fn reverb4_stereo_delays(
-    delays: &[f32],
+    delays: [f32; 32],
     time: f64,
 ) -> An<impl AudioNode<Inputs = U2, Outputs = U2>> {
-    assert!(delays.len() == 32);
     let room_size = 10.0; // delays.iter().sum::<f64>() / 32.0 / 0.03 * 10.0;
     let a = pow(db_amp(-60.0), 0.03 * room_size / 10.0 / time) as f32;
 
@@ -2609,15 +2628,16 @@ pub fn morph_hz<F: Real>(f: F, q: F, morph: F) -> An<Pipe<Stack<Pass, Constant<U
 /// Play back a channel of a `Wave`.
 /// Optional loop point is the index to jump to at the end of the wave.
 /// - Output 0: wave
-pub fn wavech(wave: &Arc<Wave>, channel: usize, loop_point: Option<usize>) -> An<WavePlayer> {
-    An(WavePlayer::new(wave, channel, 0, wave.length(), loop_point))
+pub fn playwave(wave: &Arc<Wave>, channel: usize, loop_point: Option<usize>) -> An<WavePlayer> {
+    let length = wave.length();
+    An(WavePlayer::new(wave, channel, 0, length, loop_point))
 }
 
 /// Play back a channel of a `Wave` starting from sample `start_point`, inclusive,
 /// and ending at sample `end_point`, exclusive.
 /// Optional loop point is the index to jump to at the end.
 /// - Output 0: wave
-pub fn wavech_at(
+pub fn playwave_at(
     wave: &Arc<Wave>,
     channel: usize,
     start_point: usize,
@@ -3129,4 +3149,12 @@ pub fn poly_pulse<F: Real>() -> An<PolyPulse<F>> {
 /// - Output 0: pulse wave
 pub fn poly_pulse_hz<F: Real>(f: f32, width: f32) -> An<Pipe<Constant<U2>, PolyPulse<F>>> {
     dc((f, width)) >> poly_pulse()
+}
+
+/// Convolve the input with channel `channel` of the given response.
+/// - Input 0: input signal
+/// - Output 0: convolved signal
+#[cfg(all(feature = "std", feature = "fft"))]
+pub fn convolve(response: &Wave, channel: usize) -> An<Convolver> {
+    An(Convolver::new(response, channel))
 }

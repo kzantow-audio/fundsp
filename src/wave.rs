@@ -1,17 +1,19 @@
 //! Multichannel wave abstraction.
 
+use core::usize;
+
 use super::audionode::*;
 use super::audiounit::*;
 use super::buffer::*;
 use super::combinator::*;
 use super::math::*;
+use super::resample::*;
 use super::signal::*;
 use super::*;
 use numeric_array::typenum::Unsigned;
 use numeric_array::*;
 
 extern crate alloc;
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 /// Multichannel wave in 32-bit float precision.
@@ -72,7 +74,7 @@ impl Wave {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker32::*;
+    /// use fundsp::prelude32::*;
     /// let wave = Wave::zero(1, 44100.0, 1.0);
     /// assert!(wave.duration() == 1.0 && wave.amplitude() == 0.0);
     /// ```
@@ -96,7 +98,7 @@ impl Wave {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker32::*;
+    /// use fundsp::prelude32::*;
     /// let wave = Wave::from_samples(44100.0, &[0.0; 22050]);
     /// assert!(wave.channels() == 1 && wave.duration() == 0.5 && wave.amplitude() == 0.0);
     /// ```
@@ -218,7 +220,7 @@ impl Wave {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut wave = Wave::new(2, 44100.0);
     /// wave.push(0.0);
     /// assert!(wave.len() == 1 && wave.amplitude() == 0.0);
@@ -259,7 +261,7 @@ impl Wave {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let wave = Wave::new(1, 44100.0);
     /// assert!(wave.is_empty());
     /// ```
@@ -272,7 +274,7 @@ impl Wave {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let wave = Wave::with_capacity(1, 44100.0, 44100);
     /// assert!(wave.duration() == 0.0);
     /// ```
@@ -286,7 +288,7 @@ impl Wave {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut wave = Wave::new(1, 44100.0);
     /// wave.resize(44100);
     /// assert!(wave.duration() == 1.0 && wave.amplitude() == 0.0);
@@ -321,7 +323,7 @@ impl Wave {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut wave = Wave::render(44100.0, 1.0, &mut (sine_hz(60.0)));
     /// let amplitude = wave.amplitude();
     /// assert!(amplitude >= 1.0 - 1.0e-5 && amplitude <= 1.0);
@@ -349,7 +351,7 @@ impl Wave {
     ///
     /// ### Example
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut wave = Wave::render(44100.0, 1.0, &mut (sine_hz(60.0)));
     /// wave.normalize();
     /// assert!(wave.amplitude() == 1.0);
@@ -373,7 +375,7 @@ impl Wave {
     /// ### Example
     ///
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut wave = Wave::render(44100.0, 10.0, &mut(white()));
     /// wave.fade_in(1.0);
     /// ```
@@ -394,7 +396,7 @@ impl Wave {
     /// ### Example
     ///
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut wave = Wave::render(44100.0, 10.0, &mut(brown() | brown()));
     /// wave.fade_out(5.0);
     /// ```
@@ -417,7 +419,7 @@ impl Wave {
     /// ### Example
     ///
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let mut wave = Wave::render(44100.0, 10.0, &mut(pink() | pink()));
     /// wave.fade(1.0);
     /// ```
@@ -432,7 +434,7 @@ impl Wave {
     ///
     /// ### Example: Render 10 Seconds Of Stereo Brown Noise
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let wave = Wave::render(44100.0, 10.0, &mut (brown() | brown()));
     /// assert!(wave.sample_rate() == 44100.0 && wave.channels() == 2 && wave.duration() == 10.0);
     /// ```
@@ -452,7 +454,7 @@ impl Wave {
             node.process(n, &BufferRef::new(&[]), &mut buffer_mut);
             for channel in 0..node.outputs() {
                 for j in 0..n >> SIMD_S {
-                    wave.vec[channel].extend_from_slice(buffer_mut.at(channel, j).as_array_ref());
+                    wave.vec[channel].extend_from_slice(buffer_mut.at(channel, j).as_array());
                 }
                 for j in 0..n & SIMD_M {
                     wave.vec[channel].push(buffer_mut.at_f32(channel, (n & !7) + j));
@@ -469,7 +471,7 @@ impl Wave {
     ///
     /// ### Example: Render 10 Seconds Of Square-Like Wave With Look-Ahead Limiter
     /// ```
-    /// use fundsp::hacker32::*;
+    /// use fundsp::prelude32::*;
     /// let wave = Wave::render_latency(44100.0, 10.0, &mut (lfo(|t| (440.0, exp(-t))) >> dsf_square() >> limiter(0.5, 0.5)));
     /// assert!(wave.amplitude() <= 1.0 && wave.duration() == 10.0 && wave.sample_rate() == 44100.0);
     /// ```
@@ -506,7 +508,7 @@ impl Wave {
     ///
     /// ### Example: Reverberate A Square Wave
     /// ```
-    /// use fundsp::hacker32::*;
+    /// use fundsp::prelude32::*;
     /// let wave1 = Wave::render(44100.0, 1.0, &mut (lfo(|t| xerp11(215.0, 225.0, sin_hz(8.0, t))) >> square() >> pan(0.0)));
     /// assert!(wave1.channels() == 2 && wave1.duration() == 1.0);
     /// let mut processor = 0.2 * reverb_stereo(10.0, 1.0, 0.5) & multipass();
@@ -532,6 +534,76 @@ impl Wave {
                 for j in 0..n {
                     input_buffer.set_f32(channel, j, self.at(channel, i + j));
                 }
+            }
+            node.process(
+                n,
+                &input_buffer.buffer_ref(),
+                &mut output_buffer.buffer_mut(),
+            );
+            for channel in 0..node.outputs() {
+                wave.vec[channel].extend_from_slice(&output_buffer.channel_f32(channel)[0..n]);
+            }
+            i += n;
+        }
+        // Filter the rest from a zero input.
+        if i < total_length {
+            input_buffer.clear();
+            while i < total_length {
+                let n = min(total_length - i, MAX_BUFFER_SIZE);
+                node.process(
+                    n,
+                    &input_buffer.buffer_ref(),
+                    &mut output_buffer.buffer_mut(),
+                );
+                for channel in 0..node.outputs() {
+                    wave.vec[channel].extend_from_slice(&output_buffer.channel_f32(channel)[0..n]);
+                }
+                i += n;
+            }
+        }
+        wave
+    }
+
+    /// Filter hte input waves, channels concatenated, with `node` and return the resulting wave.
+    /// Sets the sample rate of `node`. Does not discard pre-delay.
+    /// The `node` must have as many inputs as there are channels in this wave.
+    /// All zeros input is used for the rest of the wave if
+    /// the duration is greater than the duration of this wave.
+    ///
+    /// TODO: example
+    pub fn multifilter<'a>(
+        inputs: impl core::iter::Iterator<Item = &'a Self> + Clone,
+        duration: f64,
+        node: &mut dyn AudioUnit,
+    ) -> Self {
+        let channels = inputs.clone().map(|a| a.channels()).sum();
+        let sample_rate = inputs.clone().next().unwrap().sample_rate();
+        assert!(inputs.clone().all(|a| a.sample_rate() == sample_rate));
+        assert_eq!(node.inputs(), channels);
+        assert!(node.outputs() > 0);
+        assert!(duration >= 0.0);
+        node.set_sample_rate(sample_rate);
+        let total_length = round(duration * sample_rate) as usize;
+        let input_length = min(
+            total_length,
+            inputs.clone().map(|a| a.length()).fold(usize::MAX, min),
+        );
+        let mut wave = Self::with_capacity(node.outputs(), sample_rate, total_length);
+        wave.len = total_length;
+        let mut i = 0;
+        let mut input_buffer = BufferVec::new(channels);
+        let mut output_buffer = BufferVec::new(node.outputs());
+        // Filter from this wave.
+        while i < input_length {
+            let n = min(input_length - i, MAX_BUFFER_SIZE);
+            let mut k = 0;
+            for input in inputs.clone() {
+                for channel in 0..input.channels() {
+                    for j in 0..n {
+                        input_buffer.set_f32(channel + k, j, input.at(channel, i + j));
+                    }
+                }
+                k += input.channels();
             }
             node.process(
                 n,
@@ -591,6 +663,75 @@ impl Wave {
         } else {
             self.filter(duration, node)
         }
+    }
+
+    /// Filter the input waves, channels concatenated, with `node` and return the resulting wave.
+    /// Any pre-delay, as measured by signal latency, is discarded.
+    /// Sets the sample rate of `node`.
+    /// The `node` must have as many inputs as there are channels in this wave.
+    /// All zeros input is used for the rest of the wave if
+    /// the `duration` is greater than the duration of this wave.
+    pub fn multifilter_latency<'a>(
+        inputs: impl core::iter::Iterator<Item = &'a Self> + Clone,
+        duration: f64,
+        node: &mut dyn AudioUnit,
+    ) -> Self {
+        let channels: usize = inputs.clone().map(|a| a.channels()).sum();
+        let sample_rate = inputs.clone().next().unwrap().sample_rate();
+        assert!(inputs.clone().all(|a| a.sample_rate() == sample_rate));
+        assert_eq!(node.inputs(), channels);
+        assert!(node.outputs() > 0);
+        assert!(duration >= 0.0);
+        let latency = node.latency().unwrap_or_default();
+        // Round latency down to nearest sample.
+        let latency_samples = floor(latency) as usize;
+        let latency_duration = latency_samples as f64 / sample_rate;
+        // Round duration to nearest sample.
+        let duration_samples = round(duration * sample_rate) as usize;
+        let duration = duration_samples as f64 / sample_rate;
+        if latency_samples > 0 {
+            let latency_wave = Self::multifilter(inputs, duration + latency_duration, node);
+            let mut wave = Self::zero(node.outputs(), sample_rate, duration);
+            for channel in 0..wave.channels() {
+                for i in 0..duration_samples {
+                    wave.set(channel, i, latency_wave.at(channel, i + latency_samples));
+                }
+            }
+            wave
+        } else {
+            Self::multifilter(inputs, duration, node)
+        }
+    }
+
+    /// Resample this wave using FIR based sinc interpolation.
+    /// These source and target rates are supported:
+    /// 16 kHz, 22.05 kHz, 32 kHz, 44.1 kHz, 48 kHz, 88.2 kHz, 96 kHz, 176.4 kHz, 192 kHz, 384 kHz.
+    pub fn resample_fir(&mut self, target_rate: f64, quality: Quality) -> Wave {
+        let mut output = Wave::new(self.channels(), target_rate);
+        let length = self.length();
+        for channel in 0..self.channels() {
+            let mut input_wave = Wave::new(0, target_rate);
+            input_wave.insert_channel(0, &self.remove_channel(channel));
+            {
+                let input_arc = Arc::new(input_wave);
+                {
+                    let mut resampler = super::prelude::resample_fir(
+                        self.sample_rate(),
+                        target_rate,
+                        quality.clone(),
+                        super::prelude::playwave(&input_arc, 0, None),
+                    );
+                    while resampler.samples() < length + 2 * quality.latency() as usize {
+                        let value = resampler.get_mono();
+                        output.resize(max(output.length(), resampler.produced()));
+                        output.set(channel, resampler.produced() - 1, value);
+                    }
+                }
+                let mut input_wave = Arc::into_inner(input_arc).unwrap();
+                self.insert_channel(channel, &input_wave.remove_channel(0));
+            }
+        }
+        output
     }
 }
 

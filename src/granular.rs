@@ -44,9 +44,8 @@ pub struct Granular<
     rnd: Rnd,
 }
 
-impl<
-        X: Fn(f64, f32, f32, f32, f32, f32) -> (f32, f32, Box<dyn AudioUnit>) + Sync + Send + Clone,
-    > Granular<X>
+impl<X: Fn(f64, f32, f32, f32, f32, f32) -> (f32, f32, Box<dyn AudioUnit>) + Sync + Send + Clone>
+    Granular<X>
 {
     /// Create a new granular synthesizer.
     /// - `outputs`: number of outputs.
@@ -89,7 +88,7 @@ impl<
             inner_radius,
             outer_radius,
             generator,
-            sequencer: Sequencer::new(false, outputs),
+            sequencer: Sequencer::new(0, outputs, ReplayMode::None),
             sample_rate: DEFAULT_SR,
             time: 0.0,
             rnd_seed: texture_seed,
@@ -155,7 +154,7 @@ impl<
         }
         self.voices[voice].next_time = t + grain_length as f64 - envelope_length as f64;
         // Use a random phase for each individual grain.
-        grain.ping(false, AttoHash::new(self.rnd.u64()));
+        grain.set_seed(self.rnd.u64());
         self.sequencer.push_duration(
             t,
             grain_length as f64,
@@ -176,9 +175,8 @@ impl<
     }
 }
 
-impl<
-        X: Fn(f64, f32, f32, f32, f32, f32) -> (f32, f32, Box<dyn AudioUnit>) + Sync + Send + Clone,
-    > AudioUnit for Granular<X>
+impl<X: Fn(f64, f32, f32, f32, f32, f32) -> (f32, f32, Box<dyn AudioUnit>) + Sync + Send + Clone>
+    AudioUnit for Granular<X>
 {
     fn reset(&mut self) {
         self.sequencer.reset();

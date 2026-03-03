@@ -257,7 +257,7 @@ impl<X: AudioNode> An<X> {
     ///
     /// ### Example (Square Wave At 110 Hz With Initial Phase 0.5)
     /// ```
-    /// use fundsp::hacker::*;
+    /// use fundsp::prelude64::*;
     /// let oscillator = square_hz(110.0).phase(0.5);
     /// ```
     pub fn phase(mut self, phase: f32) -> Self {
@@ -282,18 +282,6 @@ impl<X: AudioNode> An<X> {
     /// `lfo`, `lfo2`, `lfo3` and `lfo_in`.
     pub fn interval(mut self, time: f32) -> Self {
         self.set(Setting::interval(time));
-        self
-    }
-
-    /// This builder method sets the subsampling `period`
-    /// between reads of non-audio inputs (frequency, Q and gain) in filters.
-    /// The non-audio inputs are read every `period` samples.
-    /// The setting has no effect on filters that do not have non-audio inputs (for example, `bell_hz`).
-    /// The default period is 1 (that is, no subsampling).
-    /// Works with opcodes `lowpass`, `highpass`, `bandpass`, `notch`, `peak`,
-    /// `allpass`, `bell`, `lowshelf` and `highshelf`.
-    pub fn subsample(mut self, period: u32) -> Self {
-        self.set(Setting::subsample(period));
         self
     }
 }
